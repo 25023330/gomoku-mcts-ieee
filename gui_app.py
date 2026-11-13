@@ -60,10 +60,16 @@ def main():
     DELAY_SECONDS = 0.3                     # độ trễ giữa các nước (MCTS tự mất thêm thời gian nghĩ)
 
     # Hai bot dùng chung cho cả hai bên
+    # Khởi tạo tập hợp các con Bot AI với đầy đủ các biến thể rollout
     bots = {
-        "mcts": MCTS(c_param=0.5, rollout='eval', eval_scale=3000, variation=0.8),
         "minimax": MinimaxAlphaBeta(max_depth=2),
+        "mcts_random": MCTS(c_param=0.5, rollout='random', variation=0.8),
+        "mcts_heuristic": MCTS(c_param=0.5, rollout='heuristic', variation=0.8),
+        "mcts_eval": MCTS(c_param=0.5, rollout='eval', eval_scale=3000, variation=0.8),
     }
+    strategy_list = ["minimax", "mcts_random", "mcts_heuristic", "mcts_eval"]
+    kind = {1: "mcts_random", -1: "mcts_heuristic"}
+
     toggle = {"mcts": "minimax", "minimax": "mcts"}
 
     game = random_opening(TicTacToeGame(size=BOARD_SIZE, win_chain=5), OPENING_PLIES)
@@ -90,13 +96,15 @@ def main():
                     moves_made = {1: 0, -1: 0}
                     is_playing = False
                     status_text = "Đã làm mới ván đấu. Bấm [SPACE] để bắt đầu!"
-                elif event.key == pygame.K_x:                  # đổi thuật toán của X
-                    kind[1] = toggle[kind[1]]
-                elif event.key == pygame.K_o:                  # đổi thuật toán của O
-                    kind[-1] = toggle[kind[-1]]
-                elif event.key == pygame.K_UP:                 # tăng số lượt lặp MCTS
+                elif event.key == pygame.K_x:
+                    curr_idx = strategy_list.index(kind[1])
+                    kind[1] = strategy_list[(curr_idx + 1) % len(strategy_list)]
+                elif event.key == pygame.K_o:                  
+                    curr_idx = strategy_list.index(kind[-1])
+                    kind[-1] = strategy_list[(curr_idx + 1) % len(strategy_list)]
+                elif event.key == pygame.K_UP:                 
                     iter_idx = min(iter_idx + 1, len(ITER_STEPS) - 1)
-                elif event.key == pygame.K_DOWN:               # giảm số lượt lặp MCTS
+                elif event.key == pygame.K_DOWN:               
                     iter_idx = max(iter_idx - 1, 0)
 
         # Xử lý logic lượt đi của AI
@@ -105,11 +113,11 @@ def main():
                 current_p = game.current_player
                 if game.move_count == 0:
                     move = random_first_move(game)              # nước đầu ván: ngẫu nhiên quanh tâm bàn
-                elif kind[current_p] == "mcts":
-                    move = bots["mcts"].search(game, iterations=ITER_STEPS[iter_idx])
+                elif kind[current_p].startswith("mcts"):
+                    move = bots[kind[current_p]].search(game, iterations=ITER_STEPS[iter_idx])
                 else:
                     if MINIMAX_RANDOM_FIRST and moves_made[current_p] == 0:
-                        move = random_first_move(game)          # nước đầu của Minimax: ngẫu nhiên
+                        move = random_first_move(game)
                     else:
                         move = bots["minimax"].search(game)
                 moves_made[current_p] += 1

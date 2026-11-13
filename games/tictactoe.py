@@ -2,14 +2,12 @@ from functools import lru_cache
 
 _DIRS = ((0, 1), (1, 0), (1, 1), (1, -1)) # ngang, dọc, chéo xuống, chéo lên
 
-
 @lru_cache(maxsize=None)
 def weights(k):
     #Giá trị cửa sổ theo số quân cùng màu: [0, 1, 10, 100, 1000, 100000] khi k=5
     w = [0] + [10 ** (i - 1) for i in range(1, k)]
     w.append(100 * w[-1])
     return tuple(w)
-
 
 @lru_cache(maxsize=None)
 def _tables(n, k, radius):
