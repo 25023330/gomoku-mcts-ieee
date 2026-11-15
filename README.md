@@ -1,4 +1,4 @@
-# Tic-Tac-Toe AI: Minimax + Alpha-Beta vs MCTS
+# Gomoku / Tic-Tac-Toe AI: Minimax + Alpha-Beta vs MCTS
 
 Bài tập lớn môn Trí tuệ nhân tạo 2026–2027. Dự án cài đặt và so sánh hai thuật toán tìm kiếm cho trò chơi hai người
 **Tic-Tac-Toe tổng quát (Gomoku 10×10, 5 quân thắng)**:
@@ -6,7 +6,7 @@ Bài tập lớn môn Trí tuệ nhân tạo 2026–2027. Dự án cài đặt v
 - **Minimax + cắt tỉa Alpha-Beta**
 - **Monte Carlo Tree Search (MCTS)** với công thức UCT, có nhiều biến thể UCT và nhiều chính sách mô phỏng (rollout)
 
-Kèm giao diện **pygame** để xem hai AI đấu nhau, đổi thuật toán và số lượt lặp ngay trong lúc chạy.
+Kèm giao diện **pygame** để xem các AI đấu nhau, bộ **benchmark tự động** và script vẽ biểu đồ.
 
 ## Tính năng
 
@@ -15,6 +15,8 @@ Kèm giao diện **pygame** để xem hai AI đấu nhau, đổi thuật toán v
 - MCTS với 3 công thức khám phá (`std`, `no_log`, `no_sqrt`), 3 kiểu rollout (`random`, `heuristic`, `eval`),
   chọn nước cuối theo `visits` hoặc `win_rate`, xuất bảng W, N, W/N tại nút gốc.
 - Giao diện đấu cờ: đổi AI của từng bên và số lượt lặp bằng phím, nước đầu ván ngẫu nhiên nên mỗi ván một khác.
+- Demo dòng lệnh chơi nhiều ván, đổi bên, in thống kê.
+- Benchmark vòng tròn giữa 4 AI, ghi log từng ván và từng nước ra CSV, vẽ biểu đồ 300 DPI.
 
 ## Cấu trúc thư mục
 
@@ -30,29 +32,47 @@ gomoku-mcts-ieee/
 │   └── rollout.py          # Các chính sách mô phỏng: random / heuristic / eval
 ├── variants/               # (chưa làm) các biến thể quan sát một phần
 ├── tests/                  # Kiểm thử (python -m unittest)
-├── data/                   # Kết quả benchmark (benchmark_result.csv, charts/)
+├── data/
+│   ├── match_results.csv   # Kết quả từng ván của benchmark
+│   ├── move_metrics.csv    # Thời gian và độ sâu cây của từng nước
+│   └── chart_*.png         # 3 biểu đồ do plot_results.py sinh ra
 ├── gui_app.py              # Giao diện pygame
-├── main_demo.py            # Demo dòng lệnh (Minimax vs MCTS)
-└── benchmark.py            # (chưa làm) Chạy thực nghiệm hàng loạt
+├── main_demo.py            # Demo dòng lệnh (chơi 1 hoặc nhiều ván)
+├── benchmark.py            # Chạy thực nghiệm hàng loạt, ghi CSV
+└── plot_results.py         # Đọc CSV, vẽ biểu đồ và in bảng tổng hợp
 ```
 
 ## Cài đặt và chạy
 
-Yêu cầu Python 3.9 trở lên (đã chạy thử với Python 3.12). Chỉ giao diện cần thư viện ngoài:
+Yêu cầu Python 3.9 trở lên (đã chạy thử với Python 3.11 và 3.12). Thư viện ngoài:
 
 ```bash
-pip install pygame
+pip install pygame               # giao diện
+pip install pandas matplotlib    # vẽ biểu đồ (plot_results.py)
 ```
 
 Chạy từ **thư mục gốc của repo**:
 
 ```bash
-python gui_app.py        # giao diện đồ họa
-python main_demo.py      # demo dòng lệnh
+python gui_app.py                          # giao diện đồ họa
+python main_demo.py                        # demo dòng lệnh
+python benchmark.py                        # chạy benchmark (xem bên dưới)
+python plot_results.py                     # vẽ biểu đồ từ data/*.csv
 python -m unittest discover -s tests -v    # chạy kiểm thử
 ```
 
 > Giao diện dùng font Segoe UI (có sẵn trên Windows). Máy khác sẽ tự dùng font mặc định.
+
+## Bốn loại AI
+
+| Tên | Thuật toán |
+|---|---|
+| `minimax` | Minimax + Alpha-Beta, độ sâu mặc định 2 trong GUI, demo và benchmark |
+| `mcts_random` | MCTS, rollout ngẫu nhiên |
+| `mcts_heuristic` | MCTS, rollout có heuristic (thắng ngay, chặn, ưu tiên ô nối quân) |
+| `mcts_eval` | MCTS, không mô phỏng mà chấm điểm lá bằng hàm lượng giá tĩnh |
+
+Cả ba biến thể MCTS dùng `c_param=0.5` và `variation=0.8`.
 
 ## Điều khiển giao diện
 
@@ -60,13 +80,97 @@ python -m unittest discover -s tests -v    # chạy kiểm thử
 |---|---|
 | **SPACE** | Bắt đầu / tạm dừng |
 | **R** | Làm mới ván |
-| **X** | Đổi AI của quân X (đỏ, đi trước): MCTS ↔ Minimax |
-| **O** | Đổi AI của quân O (xanh, đi sau): MCTS ↔ Minimax |
+| **X** | Đổi AI của quân X (đỏ, đi trước), xoay vòng qua 4 loại AI |
+| **O** | Đổi AI của quân O (xanh, đi sau), xoay vòng qua 4 loại AI |
 | **↑ / ↓** | Tăng / giảm số lượt lặp MCTS (1.000 → 50.000) |
 
-Tiêu đề cửa sổ luôn hiện `X = ... | O = ...`. Mặc định: X là Minimax (độ sâu 2), O là MCTS, 30.000 lượt.
 Nước đầu tiên của ván và nước đầu tiên của Minimax được chọn ngẫu nhiên để các ván không giống hệt nhau
 (cả hai thuật toán tự thân đều không có yếu tố ngẫu nhiên).
+
+## Demo dòng lệnh
+
+```bash
+python main_demo.py                                           # X = minimax, O = mcts_heuristic
+python main_demo.py --x mcts_eval --o minimax --iters 10000
+python main_demo.py --games 10 --swap --delay 0               # 10 ván, đổi bên mỗi ván, in thống kê
+python main_demo.py --board                                   # in bàn cờ sau mỗi nước
+```
+
+| Tham số | Ý nghĩa |
+|---|---|
+| `--x`, `--o` | AI của X và O: `minimax`, `mcts_random`, `mcts_heuristic`, `mcts_eval` |
+| `--iters` | Số lượt lặp MCTS mỗi nước (mặc định 30.000) |
+| `--depth` | Độ sâu Minimax (mặc định 2) |
+| `--games`, `--swap` | Số ván; `--swap` đổi bên sau mỗi ván |
+| `--delay` | Giây dừng trước mỗi nước (đặt 0 để chạy nhanh) |
+| `--board`, `--verbose` | In bàn cờ sau mỗi nước; in từng nước khi chơi nhiều ván |
+| `--no-random` | Tắt nước đầu ngẫu nhiên (ván sẽ lặp lại y hệt) |
+| `--seed` | Cố định hạt giống để tái lập kết quả |
+
+## Benchmark và biểu đồ
+
+`benchmark.py` cho 4 AI đấu vòng tròn (6 cặp). Mỗi cặp, ở mỗi mức số lượt lặp, mỗi bên lần lượt cầm quân đi trước
+`--games` ván, nên số ván = 6 cặp × số mức lượt lặp × `--games` × 2. Nước đầu của ván và nước đầu của Minimax là ngẫu nhiên.
+
+```bash
+python benchmark.py --quick                                 # chạy thử nhanh để kiểm tra lỗi
+python benchmark.py                                         # mặc định: --iters 100 300 500 1000, --games 10, --depth 2 (480 ván)
+python benchmark.py --iters 500 2000 --games 5 --depth 3    # tuỳ chỉnh
+python plot_results.py                                      # vẽ 3 biểu đồ vào data/ và in bảng tổng hợp
+```
+
+Kết quả ghi vào:
+
+- `data/match_results.csv`: `match_id, agent_x, agent_o, iterations, winner, total_moves, match_time_sec`
+  (`winner`: 1 = X thắng, -1 = O thắng, 0 = hòa)
+- `data/move_metrics.csv`: `match_id, move_number, agent_name, iterations, time_ms, tree_depth`
+  (bỏ qua các nước đầu ngẫu nhiên)
+
+### Kết quả hiện có (480 ván, 100–1000 lượt lặp, Minimax độ sâu 2)
+
+Tỷ lệ điểm (thắng = 1, hòa = 0,5), cùng cách tính với `plot_results.py`:
+
+| Lượt lặp | mcts_random | mcts_heuristic | mcts_eval | minimax |
+|---|---|---|---|---|
+| 100 | 32,5 | 50,0 | 50,8 | 66,7 |
+| 300 | 34,2 | 48,3 | 56,7 | 60,8 |
+| 500 | 45,8 | 53,3 | 53,3 | 47,5 |
+| 1000 | 55,8 | 60,0 | 42,5 | 41,7 |
+| **Trung bình** | 42,1 | 52,9 | 50,8 | 54,2 |
+
+Kết quả đối đầu từng cặp (gộp mọi mức lượt lặp và cả hai bên, mỗi cặp 80 ván):
+
+| Cặp | Thắng – hòa – thua |
+|---|---|
+| mcts_random vs mcts_heuristic | 23 – 22 – 35 |
+| mcts_random vs mcts_eval | 28 – 17 – 35 |
+| mcts_random vs minimax | 17 – 27 – 36 |
+| mcts_heuristic vs mcts_eval | 35 – 19 – 26 |
+| mcts_heuristic vs minimax | 18 – 37 – 25 |
+| mcts_eval vs minimax | 31 – 24 – 25 |
+
+Chi phí mỗi nước (trung bình):
+
+| Lượt lặp | mcts_random | mcts_heuristic | mcts_eval |
+|---|---|---|---|
+| 100 | 18,1 ms · sâu 3,0 | 25,8 ms · sâu 2,7 | 4,3 ms · sâu 2,6 |
+| 300 | 69,8 ms · sâu 4,2 | 87,0 ms · sâu 3,8 | 15,9 ms · sâu 3,4 |
+| 500 | 111,5 ms · sâu 4,4 | 138,9 ms · sâu 4,1 | 24,1 ms · sâu 4,0 |
+| 1000 | 175,1 ms · sâu 5,1 | 335,3 ms · sâu 4,5 | 47,9 ms · sâu 4,3 |
+
+Minimax độ sâu 2 mất trung bình khoảng 2,1 ms mỗi nước.
+
+![Win rate](data/chart_win_rate.png)
+![Độ sâu cây](data/chart_tree_depth.png)
+![Thời gian mỗi nước](data/chart_time_per_move.png)
+
+Nhận xét ngắn:
+
+- `mcts_random` yếu nhất ở số lượt lặp thấp (32,5% ở 100 lượt) và tăng rõ khi có nhiều lượt lặp hơn (55,8% ở 1000 lượt).
+- `mcts_eval` nhanh nhất trong ba biến thể MCTS (nhanh hơn khoảng 4–7 lần ở cùng số lượt lặp), nên cùng thời gian chạy sẽ cho nhiều lượt lặp hơn.
+- Quân X thắng 215 ván, O thắng 119 ván, hòa 146 ván: đi trước có lợi thế rất lớn, nên cần đổi bên khi so sánh.
+- Mỗi ô trong bảng tỷ lệ điểm chỉ dựa trên khoảng 60 ván, sai số khoảng ±6–7 điểm phần trăm. Khác biệt nhỏ giữa các AI
+  chưa đủ để kết luận chắc chắn. Mức 100–1000 lượt lặp cũng thấp hơn nhiều so với 10.000–30.000 lượt dùng trong giao diện.
 
 ## Cách hoạt động
 
@@ -119,7 +223,7 @@ Các chính sách mô phỏng (`core/rollout.py`):
   Đây là cải tiến thuộc bước Simulation, giá trị lá đến từ hàm lượng giá thay vì mô phỏng, cần ghi rõ khi báo cáo.
 
 Sau `search`, các thuộc tính `nodes_created`, `max_depth`, `elapsed` cho biết số nút, độ sâu cây và thời gian.
-`root_stats()` trả về bảng W, N, W/N của các nước con tại nút gốc.
+`root_stats()` trả về bảng W, N, W/N của các nước con tại nút gốc (rỗng nếu chỉ có một nước, ví dụ nước đầu ván hoặc nước bắt buộc).
 
 ### Ví dụ dùng trong code
 
