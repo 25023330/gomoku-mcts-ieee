@@ -25,8 +25,45 @@ COLOR_PLAYER2 = (16, 185, 129)   # Xanh: quân O (người đi sau)
 COLOR_LAST_MOVE = (251, 191, 36)  # Vàng đánh dấu nước vừa đi
 
 # Các mức số lượt lặp của MCTS, đổi bằng phím [↑] [↓]
-ITER_STEPS = [1000, 5000, 10000, 20000, 30000, 50000]
+ITER_STEPS = [100, 300, 500, 1000, 5000]
+COLOR_BTN_HOVER = (42, 54, 74)
 
+UCT_VARIANTS = [
+    ("std", "Standard UCT", "W/N + c·√(ln N / n)"),
+    ("no_sqrt", "No Sqrt variant UCT", "W/N + c·ln N / n"),
+    ("no_log", "No Log variant UCT", "W/N + c·√(N / n)"),
+]
+MENU_APPLY_TO = (1, -1)
+
+def menu_rects():
+    w, h, gap = WINDOW_WIDTH - 60, 100, 18
+    return [pygame.Rect(30, 150 + i * (h + gap), w, h) for i in range(len(UCT_VARIANTS))]
+
+def draw_menu(screen, fonts, mouse):
+    font_title, font_status, font_help = fonts
+    screen.fill(COLOR_BG)
+    title = font_title.render("Tictactoe AI Arena", True, COLOR_TEXT)
+    screen.blit(title, (WINDOW_WIDTH // 2 - title.get_width() // 2, 30))
+    sub = font_status.render("Chọn biến thể công thức UCT cho MCTS", True, COLOR_LAST_MOVE)
+    screen.blit(sub, (WINDOW_WIDTH // 2 - sub.get_width() // 2, 85))
+    for rect, (mode, name, formula) in zip(menu_rects(), UCT_VARIANTS):
+        pygame.draw.rect(screen, COLOR_BTN_HOVER if rect.collidepoint(mouse) else COLOR_CELL, rect, border_radius=10)
+        pygame.draw.rect(screen, COLOR_GRID_BG, rect, width=2, border_radius=10)
+        n = font_title.render(name, True, COLOR_TEXT)
+        f = font_status.render(formula, True, COLOR_LAST_MOVE)
+        screen.blit(n, n.get_rect(center=(rect.centerx, rect.y + 34)))
+        screen.blit(f, f.get_rect(center=(rect.centerx, rect.y + 70)))
+    hint = font_help.render("Bấm vào một nút (hoặc phím 1 / 2 / 3)  |  trong ván: [ESC] quay về menu", True, COLOR_HELP)
+    screen.blit(hint, (WINDOW_WIDTH // 2 - hint.get_width() // 2, menu_rects()[-1].bottom + 24))
+
+def handle_menu_event(event):
+    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+        for rect, variant in zip(menu_rects(), UCT_VARIANTS):
+            if rect.collidepoint(event.pos):
+                return variant[0]
+    elif event.type == pygame.KEYDOWN and event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+        return UCT_VARIANTS[event.key - pygame.K_1][0]
+    return None
 
 def random_opening(game, plies):
     for _ in range(plies):
@@ -40,6 +77,14 @@ def random_first_move(game):
         return (mid + random.randint(-1, 1), mid + random.randint(-1, 1))
     return random.choice(game.get_legal_actions())
 
+def fmt_name(k):
+    mapping = {
+        "minimax": "Minimax",
+        "mcts_random": "MCTS-Rand",
+        "mcts_heuristic": "MCTS-Heur",
+        "mcts_eval": "MCTS-Eval",
+    }
+    return mapping.get(k, k.upper())
 
 def main():
     pygame.init()
@@ -69,8 +114,17 @@ def main():
     }
     strategy_list = ["minimax", "mcts_random", "mcts_heuristic", "mcts_eval"]
     kind = {1: "mcts_random", -1: "mcts_heuristic"}
+    uct_variants = [v[0] for v in UCT_VARIANTS]
+    current_uct = {1: "std", -1: "std"}                 
+    scene = "menu"                                      
+    mcts_cache = {}
 
-    toggle = {"mcts": "minimax", "minimax": "mcts"}
+    def get_bot(kind_key, uct):
+        if kind_key == "minimax":
+            return bots["minimax"]
+        if (kind_key, uct) not in mcts_cache:
+            mcts_cache[(kind_key, uct)] = MCTS(c_param=0.5, mode=uct, rollout=kind_key.replace("mcts_", ""), variation=0.8)
+        return mcts_cache[(kind_key, uct)]
 
     game = random_opening(TicTacToeGame(size=BOARD_SIZE, win_chain=5), OPENING_PLIES)
     moves_made = {1: 0, -1: 0}              # số nước mỗi bên đã đi trong ván hiện tại
@@ -87,6 +141,16 @@ def main():
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
+            elif scene == "menu":
+                chosen = handle_menu_event(event)
+                if chosen is not None:
+                    for p in (1, -1):
+                        current_uct[p] = chosen if p in MENU_APPLY_TO else "std"
+                    game = random_opening(TicTacToeGame(size=BOARD_SIZE, win_chain=5), OPENING_PLIES)
+                    moves_made = {1: 0, -1: 0}
+                    is_playing = False
+                    status_text = "Bấm [SPACE] để Bắt đầu / Tạm dừng"
+                    scene = "game"
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_SPACE and not game.is_terminal():
                     is_playing = not is_playing
@@ -106,6 +170,13 @@ def main():
                     iter_idx = min(iter_idx + 1, len(ITER_STEPS) - 1)
                 elif event.key == pygame.K_DOWN:               
                     iter_idx = max(iter_idx - 1, 0)
+                # elif event.key == pygame.K_c:
+                #     current_uct[1] = uct_variants[(uct_variants.index(current_uct[1]) + 1) % len(uct_variants)]
+                # elif event.key == pygame.K_v:
+                #     current_uct[-1] = uct_variants[(uct_variants.index(current_uct[-1]) + 1) % len(uct_variants)]
+                elif event.key == pygame.K_ESCAPE:
+                    scene = "menu"
+                    is_playing = False
 
         # Xử lý logic lượt đi của AI
         if is_playing and not game.is_terminal():
@@ -114,7 +185,7 @@ def main():
                 if game.move_count == 0:
                     move = random_first_move(game)              # nước đầu ván: ngẫu nhiên quanh tâm bàn
                 elif kind[current_p].startswith("mcts"):
-                    move = bots[kind[current_p]].search(game, iterations=ITER_STEPS[iter_idx])
+                    move = get_bot(kind[current_p], current_uct[current_p]).search(game, iterations=ITER_STEPS[iter_idx])
                 else:
                     if MINIMAX_RANDOM_FIRST and moves_made[current_p] == 0:
                         move = random_first_move(game)
@@ -136,10 +207,16 @@ def main():
                     else:
                         status_text = (f"KẾT THÚC: {'X' if winner == 1 else 'O'} "
                                        f"({kind[winner].upper()}) THẮNG!")
-
+        if scene == "menu":
+            draw_menu(screen, (font_title, font_status, font_help), pygame.mouse.get_pos())
+            pygame.display.flip()
+            continue
         screen.fill(COLOR_BG)
-
-        title_surf = font_title.render(f"X = {kind[1].upper()}  |  O = {kind[-1].upper()}", True, COLOR_TEXT)
+    
+        title_surf = font_title.render(
+            f"X: {fmt_name(kind[1])} ({current_uct[1]})  |  O: {fmt_name(kind[-1])} ({current_uct[-1]})",
+            True, COLOR_TEXT,
+        )
         status_surf = font_status.render(status_text, True, COLOR_LAST_MOVE)
         help_surf = font_help.render(
             f"MCTS: {ITER_STEPS[iter_idx]:,} lượt  |  [X] [O] đổi AI  |  [↑] [↓] đổi lượt  |  [R] làm mới",

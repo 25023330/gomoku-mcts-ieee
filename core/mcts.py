@@ -7,9 +7,11 @@ from core.node import Node
 from core.rollout import ROLLOUTS
 
 class MCTS:
-    def __init__(self, c_param = 1.41, mode = 'std', rollout = 'heuristic', branch = 12,
+    def __init__(self, c_param = 1.41, mode = 'std', rollout = 'heuristic', uct_formula = 'standard', branch = 12,
                  tactics = True, final_move = 'visits', variation = 1.0 , variation_plies = 10 ,  seed = None, **rollout_kw):
         self.c_param = c_param
+        self.rollout_type = rollout
+        self.uct_formula = uct_formula
         self.mode = mode
         self.rollout_name = rollout
         self._rollout = ROLLOUTS[rollout]
@@ -25,6 +27,24 @@ class MCTS:
         self.nodes_created = 0
         self.max_depth = 0
         self.elapsed = 0.0
+
+    def calculate_uct(self, node, parent_visits):
+        if node.visits == 0:
+            return float('inf')  # Ưu tiên khám phá nút chưa thăm
+        exploitation = node.wins / node.visits
+        # Biến thể
+        if self.uct_formula == 'standard':
+            exploration = self.c_param * math.sqrt(math.log(parent_visits) / node.visits)
+        elif self.uct_formula == 'no_sqrt':
+            # Biến thể bỏ căn bậc 2
+            exploration = self.c_param * (math.log(parent_visits) / node.visits)
+        elif self.uct_formula == 'no_ln':
+            # Biến thể bỏ logarit
+            exploration = self.c_param * math.sqrt(parent_visits / node.visits)
+        else:
+            exploration = self.c_param * math.sqrt(math.log(parent_visits) / node.visits)
+            
+        return exploitation + exploration
 
     def compute_uct(self, node):
         if node.visits == 0:
