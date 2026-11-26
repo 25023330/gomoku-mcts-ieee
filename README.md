@@ -14,7 +14,9 @@ Kèm giao diện **pygame** để xem các AI đấu nhau, bộ **benchmark tự
 - Minimax / Alpha-Beta có đếm số nút duyệt, bật/tắt được cắt tỉa để so sánh.
 - MCTS với 3 công thức khám phá (`std`, `no_log`, `no_sqrt`), 3 kiểu rollout (`random`, `heuristic`, `eval`),
   chọn nước cuối theo `visits` hoặc `win_rate`, xuất bảng W, N, W/N tại nút gốc.
-- Giao diện đấu cờ: đổi AI của từng bên và số lượt lặp bằng phím, nước đầu ván ngẫu nhiên nên mỗi ván một khác.
+- Giao diện đấu cờ: màn hình chọn 1 trong 4 kiểu chơi (Basic, Cấm ô ngẫu nhiên, Chỉ nhớ N nước, Ẩn N nước),
+  đổi AI của từng bên và số lượt lặp bằng chuột hoặc phím, nước đầu ván ngẫu nhiên nên mỗi ván một khác.
+- Biến thể trò chơi: ô cấm ngẫu nhiên mỗi ván, và hai biến thể thiếu thông tin (AI quên / không thấy một số nước).
 - Demo dòng lệnh chơi nhiều ván, đổi bên, in thống kê.
 - Benchmark vòng tròn giữa 4 AI, ghi log từng ván và từng nước ra CSV, vẽ biểu đồ 300 DPI.
 
@@ -30,7 +32,8 @@ gomoku-mcts-ieee/
 │   ├── mcts.py             # MCTS (MCTS)
 │   ├── node.py             # Nút của cây MCTS
 │   └── rollout.py          # Các chính sách mô phỏng: random / heuristic / eval
-├── variants/               # (chưa làm) các biến thể quan sát một phần
+├── variants/
+│   └── modes.py            # 4 kiểu chơi: basic / blocked / memory / hidden (lớp Match)
 ├── tests/                  # Kiểm thử (python -m unittest)
 ├── data/
 │   ├── match_results.csv   # Kết quả từng ván của benchmark
@@ -61,7 +64,7 @@ python plot_results.py                     # vẽ biểu đồ từ data/*.csv
 python -m unittest discover -s tests -v    # chạy kiểm thử
 ```
 
-> Giao diện dùng font Segoe UI (có sẵn trên Windows). Máy khác sẽ tự dùng font mặc định.
+> Giao diện ưu tiên font Segoe UI (có sẵn trên Windows), nếu không có sẽ tự chọn Arial / DejaVu Sans.
 
 ## Bốn loại AI
 
@@ -74,15 +77,37 @@ python -m unittest discover -s tests -v    # chạy kiểm thử
 
 Cả ba biến thể MCTS dùng `c_param=0.5` và `variation=0.8`.
 
-## Điều khiển giao diện
+## Giao diện
+
+Luồng màn hình: **Trang chủ (4 kiểu chơi)** → **Chọn công thức UCT** → **Ván đấu**. Mọi nút đều bấm được bằng chuột.
+AI tính ở luồng riêng nên cửa sổ không bị treo khi MCTS chạy nhiều lượt lặp; cửa sổ kéo giãn được và bàn cờ tự co theo.
 
 | Phím | Tác dụng |
 |---|---|
+| **1 → 4** (trang chủ), **1 → 5** (chọn UCT) | Chọn kiểu chơi / công thức UCT |
 | **SPACE** | Bắt đầu / tạm dừng |
-| **R** | Làm mới ván |
+| **R** | Ván mới (ô cấm được random lại) |
 | **X** | Đổi AI của quân X (đỏ, đi trước), xoay vòng qua 4 loại AI |
 | **O** | Đổi AI của quân O (xanh, đi sau), xoay vòng qua 4 loại AI |
-| **↑ / ↓** | Tăng / giảm số lượt lặp MCTS (1.000 → 50.000) |
+| **↑ / ↓** | Tăng / giảm số lượt lặp MCTS (100 → 5.000) |
+| **[ / ]** | Giảm / tăng thông số của kiểu chơi (số ô cấm, số nước nhớ, số nước ẩn), sẽ mở ván mới |
+| **ESC** | Về màn hình trước |
+
+### Bốn kiểu chơi
+
+| Kiểu chơi | Luật | Thông số (mặc định) |
+|---|---|---|
+| `basic` | Luật gốc, thông tin đầy đủ | không có |
+| `blocked` | Mỗi ván có N ô bị cấm ngẫu nhiên, không ai được đánh vào. Cả hai AI đều biết ô cấm. Vùng 3×3 quanh tâm luôn trống để nước mở đầu không bị cản | số ô cấm 1–16 (**6**) |
+| `memory` | AI chỉ nhớ N nước gần nhất (cả hai bên). Quân cũ vẫn nằm trên bàn nhưng AI không còn thấy. Đi vào ô đó thì bị báo "ô đã bị chiếm" và **mất lượt**, từ đó AI biết ô ấy có quân | số nước nhớ 2–20 (**8**) |
+| `hidden` | AI không thấy N nước gần nhất của đối thủ, đi trúng ô đó cũng mất lượt | số nước ẩn 1–6 (**1**) |
+
+Vì sao mặc định 6 ô cấm: trên bàn 10×10 có 192 cửa sổ 5 ô, mỗi ô cấm làm hỏng trung bình khoảng 8 cửa sổ. 6 ô cấm
+còn khoảng 144 cửa sổ (mất khoảng 25%) nên ván đủ khác basic mà vẫn chơi bình thường. 8 ô mất khoảng 32%, 12 ô mất khoảng 44%.
+
+Trong code, `variants/modes.py` có lớp `Match`: giữ ván thật, AI chỉ nhận `match.view(player)` (một `TicTacToeGame` chỉ chứa phần AI được biết)
+nên Minimax và MCTS dùng lại nguyên. Ô cấm được truyền cho engine qua `TicTacToeGame(..., blocked={...})`: các cửa sổ chứa ô cấm bị loại,
+ô cấm không bao giờ là nước hợp lệ, và bàn đầy được tính là hòa khi hết ô chơi được.
 
 Nước đầu tiên của ván và nước đầu tiên của Minimax được chọn ngẫu nhiên để các ván không giống hệt nhau
 (cả hai thuật toán tự thân đều không có yếu tố ngẫu nhiên).

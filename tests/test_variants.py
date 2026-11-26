@@ -1,0 +1,132 @@
+import random
+import unittest
+
+from games.tictactoe import TicTacToeGame, BLOCKED
+from core.mcts import MCTS
+from core.minimax import MinimaxAlphaBeta
+from variants.modes import Match, MODES, random_blocked_cells
+
+
+class BlockedEngineTest(unittest.TestCase):
+    def test_blocked_cells_never_legal(self):
+        blocked = {0, 11, 55, 99}
+        g = TicTacToeGame(10, 5, blocked=blocked)
+        for b in blocked:
+            self.assertEqual(g.cells[b], BLOCKED)
+        rng = random.Random(0)
+        while not g.is_terminal():
+            legal = g.legal_cells()
+            self.assertTrue(legal)
+            self.assertFalse(set(legal) & blocked)
+            g = g.play(rng.choice(legal))
+        for b in blocked:
+            self.assertEqual(g.cells[b], BLOCKED)
+
+    def test_no_window_contains_blocked_cell(self):
+        g = TicTacToeGame(10, 5, blocked={44, 45})
+        for w in g._windows:
+            self.assertFalse({44, 45} & set(w))
+        self.assertLess(len(g._windows), 192)
+
+    def test_cannot_play_blocked(self):
+        g = TicTacToeGame(10, 5, blocked={3})
+        with self.assertRaises(ValueError):
+            g.play(3)
+
+    def test_full_board_is_draw_even_with_blocked(self):
+        g = TicTacToeGame(3, 3, radius=None, blocked={4})   # 8 ô chơi được
+        self.assertEqual(g._playable, 8)
+        for idx in (0, 1, 2, 5, 3, 6, 7, 8):    # thứ tự không tạo chuỗi 3 vì ô giữa bị cấm và các hàng/cột bị gãy
+            if g.is_terminal():
+                break
+            g = g.play(idx)
+        self.assertTrue(g.is_terminal())
+
+    def test_first_move_when_center_blocked(self):
+        g = TicTacToeGame(10, 5, blocked={55})
+        (m,) = g.legal_cells()
+        self.assertNotEqual(m, 55)
+
+    def test_original_behaviour_unchanged(self):
+        plain = TicTacToeGame(3, 3, radius=None)
+        ab = MinimaxAlphaBeta(9, heuristics=False)
+        ab.search(plain)
+        self.assertEqual(ab.nodes, 20866)       # số nút ghi trong README
+
+
+class MatchTest(unittest.TestCase):
+    def test_random_blocked_differs_and_keeps_center(self):
+        rng = random.Random(1)
+        sets = [random_blocked_cells(10, 6, rng) for _ in range(20)]
+        self.assertGreater(len(set(sets)), 15)
+        for s in sets:
+            self.assertEqual(len(s), 6)
+            for r in range(4, 7):
+                for c in range(4, 7):
+                    self.assertNotIn(r * 10 + c, s)
+
+    def test_new_match_new_blocked(self):
+        rng = random.Random()
+        a = Match("blocked", 8, rng=rng).game.blocked
+        b = Match("blocked", 8, rng=rng).game.blocked
+        self.assertEqual(len(a), 8)
+        self.assertNotEqual(a, b)
+
+    def test_memory_forgets_old_moves_but_stones_remain(self):
+        m = Match("memory", 2, rng=random.Random(0))
+        for mv in [(5, 5), (5, 6), (6, 5), (6, 6), (4, 4)]:
+            m.apply(m.game.current_player, mv)
+        view = m.view(1)
+        self.assertEqual(view.move_count, 2)             # chỉ nhớ 2 nước cuối
+        self.assertEqual(m.game.move_count, 5)           # bàn thật đủ 5 quân
+        self.assertEqual(len(m.hidden_cells(1)), 3)
+
+    def test_lost_turn_and_learning(self):
+        m = Match("memory", 2, rng=random.Random(0))
+        for mv in [(5, 5), (5, 6), (6, 5), (6, 6)]:
+            m.apply(m.game.current_player, mv)
+        p = m.game.current_player
+        self.assertEqual(m.apply(p, (5, 5)), "lost")     # (5,5) đã quên
+        self.assertEqual(m.lost_turns[p], 1)
+        self.assertEqual(m.game.current_player, -p)      # lượt chuyển sang đối thủ
+        self.assertEqual(m.game.move_count, 4)           # không có quân mới
+        view = m.view(p)
+        self.assertEqual(view.cells[55], BLOCKED)        # đã biết ô này có quân
+        self.assertNotIn(55, view.legal_cells())
+
+    def test_hidden_hides_only_opponent_recent(self):
+        m = Match("hidden", 1, rng=random.Random(0))
+        for mv in [(5, 5), (5, 6), (6, 5), (6, 6)]:       # X, O, X, O
+            m.apply(m.game.current_player, mv)
+        vx = m.view(1)                                   # X thấy: X,O,X ; thiếu nước O cuối (6,6)
+        self.assertEqual(vx.cells[66], 0)
+        self.assertEqual(vx.cells[56], -1)
+        self.assertEqual(vx.cells[55], 1)
+        self.assertIn(66, m.hidden_cells(1))
+
+    def test_ai_games_always_finish_all_modes(self):
+        for mode in MODES:
+            for seed in range(3):
+                m = Match(mode, rng=random.Random(seed))
+                bots = {1: MCTS(rollout="random", seed=seed), -1: MinimaxAlphaBeta(max_depth=2)}
+                steps = 0
+                while not m.game.is_terminal() and steps < 400:
+                    p = m.game.current_player
+                    v = m.view(p)
+                    mv = bots[p].search(v, iterations=30) if p == 1 else bots[p].search(v)
+                    self.assertIsNotNone(mv)
+                    if mode == "blocked":
+                        self.assertNotIn(mv[0] * 10 + mv[1], m.game.blocked)
+                    m.apply(p, mv)
+                    steps += 1
+                self.assertTrue(m.game.is_terminal(), (mode, seed))
+
+    def test_winning_line(self):
+        m = Match("basic", rng=random.Random(0))
+        for mv in [(5, 2), (0, 0), (5, 3), (0, 1), (5, 4), (0, 2), (5, 5), (0, 3), (5, 6)]:
+            m.apply(m.game.current_player, mv)
+        self.assertEqual(m.winning_line(), [(5, 2), (5, 3), (5, 4), (5, 5), (5, 6)])
+
+
+if __name__ == "__main__":
+    unittest.main()

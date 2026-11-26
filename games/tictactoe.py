@@ -9,9 +9,12 @@ def weights(k):
     w.append(100 * w[-1])
     return tuple(w)
 
-@lru_cache(maxsize=None)
-def _tables(n, k, radius):
-    #Bảng tra dùng chung cho mọi ván cùng kích thước (tính 1 lần)
+BLOCKED = 2   # giá trị của ô bị cấm / ô đã biết là có quân nhưng không rõ màu (trong cells)
+
+
+@lru_cache(maxsize=256)
+def _tables(n, k, radius, blocked=frozenset()):
+    #Bảng tra dùng chung cho mọi ván cùng kích thước và cùng tập ô cấm (tính 1 lần)
     W = weights(k)
     # val[x][o]: giá trị 1 cửa sổ có x quân X và o quân O (góc nhìn X). Cửa sổ lẫn 2 màu = 0.
     val = tuple(tuple(W[x] if o == 0 else (-W[o] if x == 0 else 0) for o in range(k + 1))
@@ -25,7 +28,9 @@ def _tables(n, k, radius):
             for dr, dc in _DIRS:
                 er, ec = r + (k - 1) * dr, c + (k - 1) * dc
                 if 0 <= er < n and 0 <= ec < n:
-                    windows.append(tuple((r + i * dr) * n + (c + i * dc) for i in range(k)))
+                    cells_w = tuple((r + i * dr) * n + (c + i * dc) for i in range(k))
+                    if not blocked.intersection(cells_w):   # cửa sổ chứa ô cấm không bao giờ đủ quân -> bỏ
+                        windows.append(cells_w)
     win_of = [[] for _ in range(n * n)]
     for w, cells in enumerate(windows):
         for cell in cells:
@@ -44,16 +49,22 @@ def _tables(n, k, radius):
 
 
 class TicTacToeGame:
-    def __init__(self, size=10, win_chain=5, radius=2):
+    def __init__(self, size=10, win_chain=5, radius=2, blocked=()):
         if win_chain > size:
             raise ValueError("win_chain không được lớn hơn size")
         self.size = size
         self.win_chain = win_chain
         self.radius = radius          # None = không cắt tỉa (mọi ô trống đều là nước hợp lệ)
+        self.blocked = frozenset(blocked)   # các ô bị cấm: không ai được đánh vào (chỉ số r*size + c)
+        if any(not (0 <= b < size * size) for b in self.blocked):
+            raise ValueError("Ô cấm nằm ngoài bàn cờ")
         (self._windows, self._win_of, self._neigh,
-         self._val, self._att, self._dfn) = _tables(size, win_chain, radius)
+         self._val, self._att, self._dfn) = _tables(size, win_chain, radius, self.blocked)
+        self._playable = size * size - len(self.blocked)   # số ô có thể có quân khi bàn đầy
         n_win = len(self._windows)
-        self.cells = [0] * (size * size) # 0 trống, 1 = X, -1 = O (mảng phẳng, chỉ số = r*size + c)
+        self.cells = [0] * (size * size) # 0 trống, 1 = X, -1 = O, 2 = ô cấm (mảng phẳng, chỉ số = r*size + c)
+        for b in self.blocked:
+            self.cells[b] = BLOCKED
         self.cx = [0] * n_win
         self.co = [0] * n_win
         self.cand = set()
@@ -87,10 +98,16 @@ class TicTacToeGame:
         if self._neigh is None:
             return [i for i, v in enumerate(self.cells) if v == 0]
         if self.move_count == 0:
-            return [(self.size // 2) * self.size + self.size // 2] # nước đầu: ô giữa bàn
+            return [self._center_cell()] # nước đầu: ô giữa bàn (hoặc ô trống gần giữa nhất nếu ô giữa bị cấm)
         if self.cand:
             return list(self.cand)
         return [i for i, v in enumerate(self.cells) if v == 0] # dự phòng
+
+    def _center_cell(self):
+        n = self.size
+        mid = n // 2
+        return min((i for i, v in enumerate(self.cells) if v == 0),
+                   key=lambda i: (divmod(i, n)[0] - mid) ** 2 + (divmod(i, n)[1] - mid) ** 2)
 
     def copy(self):
         g = TicTacToeGame.__new__(TicTacToeGame)
@@ -145,7 +162,7 @@ class TicTacToeGame:
                     cand.add(nb)
         if won:
             self._winner = p
-        elif self.move_count == len(self.cells):
+        elif self.move_count == self._playable:
             self._winner = 0
         self.current_player = -p
 
@@ -217,6 +234,6 @@ class TicTacToeGame:
         return s
 
     def __str__(self):
-        sym = {0: ".", 1: "X", -1: "O"}
+        sym = {0: ".", 1: "X", -1: "O", BLOCKED: "#"}
         n = self.size
         return "\n".join(" ".join(sym[self.cells[r * n + c]] for c in range(n)) for r in range(n))
