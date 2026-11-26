@@ -8,7 +8,7 @@ from core.rollout import ROLLOUTS
 
 class MCTS:
     def __init__(self, c_param = 1.41, mode = 'std', rollout = 'heuristic', uct_formula = 'standard', branch = 12,
-                 tactics = True, final_move = 'visits', variation = 1.0 , variation_plies = 10 ,  seed = None, **rollout_kw):
+                 tactics = True, final_move = 'visits', variation = 1.0 , variation_plies = 10 , q = 0.5 ,  seed = None, **rollout_kw):
         self.c_param = c_param
         self.rollout_type = rollout
         self.uct_formula = uct_formula
@@ -21,6 +21,8 @@ class MCTS:
         self.final_move = final_move
         self.variation = variation
         self.variation_plies = variation_plies
+        self.q = q
+        self.c_cur = c_param
         self.rng = random.Random(seed)
         # Thống kê của lần search gần nhất (dùng cho báo cáo / benchmark)
         self.root = None
@@ -58,6 +60,10 @@ class MCTS:
             exploration = self.c_param * math.sqrt(N / node.visits)
         elif self.mode == 'no_sqrt':
             exploration = self.c_param * (math.log(N) / node.visits)
+        elif self.mode == 'gen':
+            exploration = self.c_param * math.sqrt(math.log(N)) / node.visits ** self.q    #q = 0.5 la cthuc chuan
+        elif self.mode == 'anneal':
+            exploration = self.c_cur * math.sqrt(math.log(N) / node.visits)    #c giam dan tu c -> c/2
         else:
             exploration = 0
         return exploitation + exploration
@@ -92,7 +98,8 @@ class MCTS:
             self.elapsed = time.perf_counter() - t0
             return divmod(root.untried[0], initial_state.size)
 
-        for _ in range(iterations):
+        for i in range(iterations):
+            self.c_cur = self.c_param * (1 - 0.5 * i / max(1, iterations))
             node = root
             depth = 0
             # 1. Selection: đi xuống theo UCT khi nút đã mở rộng hết

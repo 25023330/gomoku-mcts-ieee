@@ -32,11 +32,24 @@ UCT_VARIANTS = [
     ("std", "Standard UCT", "W/N + c·√(ln N / n)"),
     ("no_sqrt", "No Sqrt variant UCT", "W/N + c·ln N / n"),
     ("no_log", "No Log variant UCT", "W/N + c·√(N / n)"),
+    ("anneal", "Annealed c UCT (improved)", "W/N c(t)·√(ln N / n),  c(t): c → c/2"),
+    ("gen", "Exponent n^q UCT (improved)", "W/N + c·√(ln N) / n^q,  q = 0.4"),
 ]
 MENU_APPLY_TO = (1, -1)
 
+MODE_PARAMS = {
+    "std": dict(c_param = 0.5),
+    "no_sqrt": dict(c_param = 0.5),
+    "no_log": dict(c_param = 0.1),  #dat thanh 0.5 neu muon nhu cu
+    "anneal": dict(c_param = 1.0),
+    "gen": dict(c_param = 0.5, q = 0.4),
+}
+
 def menu_rects():
-    w, h, gap = WINDOW_WIDTH - 60, 100, 18
+    #w, h, gap = WINDOW_WIDTH - 60, 100, 18
+    n = len(UCT_VARIANTS)
+    w, gap = WINDOW_WIDTH - 60, 12
+    h = min(100, (WINDOW_HEIGHT - 210) // n - gap)
     return [pygame.Rect(30, 150 + i * (h + gap), w, h) for i in range(len(UCT_VARIANTS))]
 
 def draw_menu(screen, fonts, mouse):
@@ -51,9 +64,11 @@ def draw_menu(screen, fonts, mouse):
         pygame.draw.rect(screen, COLOR_GRID_BG, rect, width=2, border_radius=10)
         n = font_title.render(name, True, COLOR_TEXT)
         f = font_status.render(formula, True, COLOR_LAST_MOVE)
-        screen.blit(n, n.get_rect(center=(rect.centerx, rect.y + 34)))
-        screen.blit(f, f.get_rect(center=(rect.centerx, rect.y + 70)))
-    hint = font_help.render("Bấm vào một nút (hoặc phím 1 / 2 / 3)  |  trong ván: [ESC] quay về menu", True, COLOR_HELP)
+        #screen.blit(n, n.get_rect(center=(rect.centerx, rect.y + 34)))
+        screen.blit(n, n.get_rect(center=(rect.centerx, rect.y + int(rect.h * 0.34))))
+        #screen.blit(f, f.get_rect(center=(rect.centerx, rect.y + 70)))
+        screen.blit(f, f.get_rect(center=(rect.centerx, rect.y + int(rect.h * 0.72))))
+    hint = font_help.render("Bấm vào một nút (hoặc phím 1 -> 5)  |  trong ván: [ESC] quay về menu", True, COLOR_HELP)
     screen.blit(hint, (WINDOW_WIDTH // 2 - hint.get_width() // 2, menu_rects()[-1].bottom + 24))
 
 def handle_menu_event(event):
@@ -61,7 +76,8 @@ def handle_menu_event(event):
         for rect, variant in zip(menu_rects(), UCT_VARIANTS):
             if rect.collidepoint(event.pos):
                 return variant[0]
-    elif event.type == pygame.KEYDOWN and event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+    #elif event.type == pygame.KEYDOWN and event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+    elif event.type == pygame.KEYDOWN and event.key in pygame.K_1 <= event.key < pygame.K_1 + len(UCT_VARIANTS):
         return UCT_VARIANTS[event.key - pygame.K_1][0]
     return None
 
@@ -123,7 +139,8 @@ def main():
         if kind_key == "minimax":
             return bots["minimax"]
         if (kind_key, uct) not in mcts_cache:
-            mcts_cache[(kind_key, uct)] = MCTS(c_param=0.5, mode=uct, rollout=kind_key.replace("mcts_", ""), variation=0.8)
+            #mcts_cache[(kind_key, uct)] = MCTS(c_param=0.5, mode=uct, rollout=kind_key.replace("mcts_", ""), variation=0.8)
+            mcts_cache[(kind_key, uct)] = MCTS(mode=uct, rollout=kind_key.replace("mcts_", ""), variation=0.8, **MODE_PARAMS[uct])
         return mcts_cache[(kind_key, uct)]
 
     game = random_opening(TicTacToeGame(size=BOARD_SIZE, win_chain=5), OPENING_PLIES)
