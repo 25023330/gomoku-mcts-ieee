@@ -8,6 +8,7 @@ import pygame
 from games.tictactoe import BLOCKED
 from core.minimax import MinimaxAlphaBeta
 from core.mcts import MCTS
+from core.so_ismcts import SOISMCTS
 from variants.modes import MODES, MODE_ORDER, Match, clamp_param, default_param
 
 BOARD_SIZE = 10
@@ -145,7 +146,10 @@ class App:
         self.current_uct = {1: "std", -1: "std"}
         self.iter_idx = 4
         self.speed_idx = 2
-        self.bots = {"minimax": MinimaxAlphaBeta(max_depth=2)}
+        self.bots = {
+            "minimax": MinimaxAlphaBeta(max_depth=2),
+            "so_ismcts": SOISMCTS(rollout="adv_heuristic", determinizations=8),
+        }
         self.mcts_cache = {}
         self.tally = {1: 0, -1: 0, 0: 0}
         self.click = None
@@ -350,8 +354,11 @@ class App:
             self.apply_move(p, random_first_move(view), 0.0)      # nước ngẫu nhiên, không cần luồng
             return
         bot = self.get_bot(kind, self.current_uct[p])
-        if kind.startswith("mcts"):
-            iters = ITER_STEPS[self.iter_idx]
+        iters = ITER_STEPS[self.iter_idx]
+        known = tuple(m.known[p])
+        if kind == "so_ismcts":
+            fn = lambda: bot.search(view, iterations=iters, unknown_occupied=known)
+        elif kind.startswith("mcts"):
             fn = lambda: bot.search(view, iterations=iters)
         else:
             fn = lambda: bot.search(view)
