@@ -1,12 +1,29 @@
+import math
 import random
 import time
-from collections import defaultdict
 
-from core.mcts import MCTS
+from core.rollout import ROLLOUTS
 from games.tictactoe import BLOCKED, TicTacToeGame
 
+
+class _ISNode:
+    """Nút trong cây Information Set dùng chung cho SO-ISMCTS."""
+
+    __slots__ = ("parent", "move", "children", "visits", "wins", "avail", "player_just_moved")
+
+    def __init__(self, parent=None, move=None, player_just_moved=0):
+        self.parent = parent
+        self.move = move
+        self.children = {}              # {move_idx: _ISNode}
+        self.visits = 0                 # n_j: số lần thăm
+        self.wins = 0.0                 # w_j: tổng phần thưởng theo góc nhìn player_just_moved
+        self.avail = 0                  # n'_j: số lần nút khả dụng khi nút cha được thăm
+        self.player_just_moved = player_just_moved
+
+
 class SOISMCTS:
-    #Single-Observer Information Set MCTS cho trạng thái quan sát một phần
+    """Single-Observer Information Set MCTS (một cây IS dùng chung với availability count)."""
+
     def __init__(
         self,
         c_param=1.41,
@@ -24,7 +41,9 @@ class SOISMCTS:
     ):
         self.c_param = c_param
         self.mode = mode
+        self.rollout_type = rollout
         self.rollout_name = rollout
+        self._rollout = ROLLOUTS[rollout]
         self.rollout_kw = rollout_kw
         self.branch = branch
         self.tactics = tactics
@@ -32,190 +51,255 @@ class SOISMCTS:
         self.variation = variation
         self.variation_plies = variation_plies
         self.q = q
+        self.c_cur = c_param
         self.determinizations = max(1, int(determinizations))
         self.rng = random.Random(seed)
 
+        self.root = None
         self.nodes_created = 0
         self.max_depth = 0
         self.elapsed = 0.0
         self.last_stats = []
+        self._board_size = 10
 
-    def _build_determinization(self, obs_state, unknown_occupied=()):
-        det = obs_state.copy()
-        me = obs_state.current_player
-        opp = -me
-        n = det.size
+    def compute_uct(self, node):
+        if node.visits == 0:
+            return float("inf")
+        exploitation = node.wins / node.visits
+        avail = max(1, node.avail)
 
-        # Đếm số quân X (1) và O (-1) đang hiển thị rõ trên view
-        x_seen = sum(1 for v in obs_state.cells if v == 1)
-        o_seen = sum(1 for v in obs_state.cells if v == -1)
+        if self.mode == "std":
+            exploration = self.c_param * math.sqrt(math.log(avail) / node.visits)
+        elif self.mode == "no_log":
+            exploration = self.c_param * math.sqrt(avail / node.visits)
+        elif self.mode == "no_sqrt":
+            exploration = self.c_param * (math.log(avail) / node.visits)
+        elif self.mode == "gen":
+            exploration = self.c_param * math.sqrt(math.log(avail)) / (node.visits ** self.q)
+        elif self.mode == "anneal":
+            exploration = self.c_cur * math.sqrt(math.log(avail) / node.visits)
+        else:
+            exploration = 0.0
+        return exploitation + exploration
 
-        # Các ô được đánh dấu BLOCKED trên view nhưng nằm trong unknown_occupied
-        # thực chất là ô có quân (chưa rõ màu), không phải hố cấm vĩnh viễn.
-        ambiguous = [
-            idx for idx in unknown_occupied
-            if 0 <= idx < n * n and obs_state.cells[idx] == BLOCKED and idx not in obs_state.blocked
+    def _ordered_moves(self, state):
+        # Danh sách nước ứng viên, nước tốt nhất nằm cuối.
+        if self.tactics:
+            forced = state.forced_moves()
+            if forced:
+                return forced
+        p = state.current_player
+        cells = state.legal_cells()
+        if self.branch is not None and len(cells) > self.branch:
+            cells.sort(key=lambda i: state.cell_score(i, p))
+            cells = cells[-self.branch:]
+        return cells
+
+    def _prepare_info_set(self, obs_state, unknown_occupied):
+        n = obs_state.size
+        seen_positions = [
+            (i, v) for i, v in enumerate(obs_state.cells) if v in (1, -1)
         ]
+        # Các ô được trọng tài báo "đã bị chiếm" nhưng hiện không nhìn thấy màu trên obs_state.
+        # Hỗ trợ cả view(include_known=False) (cells[idx]==0) lẫn view(include_known=True) (cells[idx]==BLOCKED).
+        ambiguous = [
+            idx for idx in dict.fromkeys(unknown_occupied)
+            if 0 <= idx < n * n and obs_state.cells[idx] not in (1, -1)
+        ]
+        ambiguous_set = set(ambiguous)
+        perm_blocked = frozenset(b for b in obs_state.blocked if b not in ambiguous_set)
 
-        if ambiguous:
-            # Ước lượng số quân mỗi bên đã đi dựa trên số quân thấy được + số ô mờ
-            # Nếu đang tới lượt `me`, tổng số quân đã đi thường gần cân bằng hoặc hơn 1 quân nếu me=O
-            total_known_stones = x_seen + o_seen + len(ambiguous)
-            target_x = total_known_stones // 2 + (total_known_stones % 2)
-            target_o = total_known_stones - target_x
+        x_seen = sum(1 for _, v in seen_positions if v == 1)
+        o_seen = sum(1 for _, v in seen_positions if v == -1)
+        total_known = x_seen + o_seen + len(ambiguous)
 
-            need_x = max(0, target_x - x_seen)
-            need_o = max(0, target_o - o_seen)
+        # X đi trước nên tới lượt X: số quân X ≈ O; tới lượt O: số quân X ≈ O + 1.
+        if obs_state.current_player == 1:
+            target_x = total_known // 2
+        else:
+            target_x = (total_known + 1) // 2
+        target_o = total_known - target_x
 
-            # Tái tạo lại bảng cells/cx/co/score sạch cho det nếu có ô ambiguous
-            det.cells = [0] * (n * n)
-            for b in obs_state.blocked:
-                det.cells[b] = BLOCKED
-            det.cx = [0] * len(det._windows)
-            det.co = [0] * len(det._windows)
-            det.cand = set()
-            det.score = 0
-            det.move_count = 0
-            det._winner = None
+        need_x = max(0, target_x - x_seen)
+        need_o = max(0, target_o - o_seen)
+        return seen_positions, ambiguous, perm_blocked, need_x, need_o
 
-            # Đặt lại các quân đã thấy rõ
-            seen_positions = [
-                (i, v) for i, v in enumerate(obs_state.cells) if v in (1, -1)
-            ]
-            # Gán quân cho các ô ambiguous trước rồi đặt lại các quân rõ
+    def _sample_determinization(self, obs_state, seen_positions, ambiguous, perm_blocked, need_x, need_o):
+        if not ambiguous:
+            return obs_state.copy()
+
+        n = obs_state.size
+        me = obs_state.current_player
+
+        # Thử lấy mẫu trạng thái nhất quán (chưa kết thúc, vì ván thật đang tới lượt mình).
+        span = getattr(obs_state, "open_center_span", 0)
+        for _ in range(8):
+            det = TicTacToeGame(
+                n, obs_state.win_chain, obs_state.radius,
+                blocked=perm_blocked, open_center_span=span,
+            )
             pool = list(ambiguous)
             self.rng.shuffle(pool)
-            assignments = []
-            for idx in pool:
-                if need_o > 0 and (need_x == 0 or self.rng.random() < 0.75):
-                    assignments.append((idx, opp if need_o > 0 else me))
-                    need_o -= 1
-                elif need_x > 0:
-                    assignments.append((idx, me if need_x > 0 else opp))
-                    need_x -= 1
-                else:
-                    assignments.append((idx, opp))
 
-            for idx, color in assignments + seen_positions:
+            rem_x, rem_o = need_x, need_o
+            for idx in pool:
+                total_rem = rem_x + rem_o
+                if total_rem > 0:
+                    if self.rng.random() < (rem_x / total_rem):
+                        color = 1
+                        rem_x -= 1
+                    else:
+                        color = -1
+                        rem_o -= 1
+                else:
+                    color = 1 if self.rng.random() < 0.5 else -1
+                det.current_player = color
+                det.place(idx)
+
+            for idx, color in seen_positions:
                 det.current_player = color
                 det.place(idx)
 
             det.current_player = me
+            if not det.is_terminal():
+                return det
 
+        # Dự phòng: nếu mọi cách gán màu đều tạo chuỗi thắng giả, giữ các ô ambiguous như vật cản.
+        det = TicTacToeGame(
+            n, obs_state.win_chain, obs_state.radius,
+            blocked=perm_blocked | frozenset(ambiguous), open_center_span=span,
+        )
+        for idx, color in seen_positions:
+            det.current_player = color
+            det.place(idx)
+        det.current_player = me
         return det
 
-    def _make_sub_mcts(self):
-        sub_seed = self.rng.randrange(10**9)
-        return MCTS(
-            c_param=self.c_param,
-            mode=self.mode,
-            rollout=self.rollout_name,
-            branch=self.branch,
-            tactics=self.tactics,
-            final_move=self.final_move,
-            variation=self.variation,
-            variation_plies=self.variation_plies,
-            q=self.q,
-            seed=sub_seed,
-            **self.rollout_kw,
+    def _build_determinization(self, obs_state, unknown_occupied=()):
+        seen_positions, ambiguous, perm_blocked, need_x, need_o = self._prepare_info_set(
+            obs_state, unknown_occupied
+        )
+        return self._sample_determinization(
+            obs_state, seen_positions, ambiguous, perm_blocked, need_x, need_o
         )
 
     def search(self, initial_state, iterations=200, unknown_occupied=()):
         t0 = time.perf_counter()
-        legal_init = initial_state.legal_cells()
-        if not legal_init:
-            self.elapsed = time.perf_counter() - t0
-            return None
+        n = initial_state.size
+        self._board_size = n
 
-        # Nước ép buộc (thắng ngay / chặn thắng ngay) ưu tiên xử lý ngay nếu bật tactics
-        if self.tactics:
-            forced = initial_state.forced_moves()
-            if forced:
-                self.elapsed = time.perf_counter() - t0
-                self.last_stats = [{"move": divmod(forced[0], initial_state.size), "W": 1.0, "N": 1, "avail": 1, "score": 1.0}]
-                return divmod(forced[0], initial_state.size)
+        seen_positions, ambiguous, perm_blocked, need_x, need_o = self._prepare_info_set(
+            initial_state, unknown_occupied
+        )
+        ambiguous_set = set(ambiguous)
 
-        d_count = min(self.determinizations, max(1, iterations))
-        base_iters = iterations // d_count
-        rem_iters = iterations % d_count
-
-        agg_visits = defaultdict(int)
-        agg_wins = defaultdict(float)
-        agg_avail = defaultdict(int)
-
-        self.nodes_created = 0
+        root = _ISNode(parent=None, move=None, player_just_moved=-initial_state.current_player)
+        self.root = root
+        self.nodes_created = 1
         self.max_depth = 0
 
-        for d_idx in range(d_count):
-            iters_here = base_iters + (1 if d_idx < rem_iters else 0)
-            if iters_here <= 0:
-                continue
+        legal_non_ambig = [
+            i for i, v in enumerate(initial_state.cells)
+            if v == 0 and i not in ambiguous_set
+        ]
+        if not legal_non_ambig:
+            self.elapsed = time.perf_counter() - t0
+            self.last_stats = []
+            return None
 
-            det = self._build_determinization(initial_state, unknown_occupied=unknown_occupied)
+        for i in range(iterations):
+            self.c_cur = self.c_param * (1.0 - 0.5 * i / max(1, iterations))
+            det = self._sample_determinization(
+                initial_state, seen_positions, ambiguous, perm_blocked, need_x, need_o
+            )
+            node = root
+            depth = 0
+
+            # 1. Selection & 2. Expansion trên cây Information Set dùng chung
+            while not det.is_terminal():
+                moves = self._ordered_moves(det)
+                if not moves:
+                    break
+
+                untried = [m for m in moves if m not in node.children]
+                if untried:
+                    move = untried[-1]
+                    for m in moves:
+                        child_m = node.children.get(m)
+                        if child_m is not None:
+                            child_m.avail += 1
+                    det.place(move)
+                    child = _ISNode(
+                        parent=node,
+                        move=move,
+                        player_just_moved=-det.current_player,
+                    )
+                    child.avail = 1
+                    node.children[move] = child
+                    node = child
+                    depth += 1
+                    self.nodes_created += 1
+                    break
+
+                compat = [node.children[m] for m in moves]
+                for c in compat:
+                    c.avail += 1
+                node = max(compat, key=self.compute_uct)
+                det.place(node.move)
+                depth += 1
+
+            self.max_depth = max(self.max_depth, depth)
+
+            # 3. Simulation
             if det.is_terminal():
-                continue
+                w = det.check_winner()
+                x_reward = 0.5 if w == 0 else (1.0 if w == 1 else 0.0)
+            else:
+                x_reward = self._rollout(det, self.rng, **self.rollout_kw)
 
-            avail_moves = det.legal_cells()
-            for mv in avail_moves:
-                agg_avail[mv] += 1
-
-            sub_bot = self._make_sub_mcts()
-            sub_bot.search(det, iterations=iters_here)
-
-            self.nodes_created += sub_bot.nodes_created
-            self.max_depth = max(self.max_depth, sub_bot.max_depth)
-
-            if sub_bot.root is not None:
-                for child in sub_bot.root.children:
-                    mv = child.move
-                    agg_visits[mv] += child.visits
-                    agg_wins[mv] += child.wins
+            # 4. Backpropagation
+            while node is not None:
+                node.visits += 1
+                node.wins += x_reward if node.player_just_moved == 1 else 1.0 - x_reward
+                node = node.parent
 
         self.elapsed = time.perf_counter() - t0
 
-        if not agg_visits:
-            chosen = self.rng.choice(legal_init)
-            return divmod(chosen, initial_state.size)
-
-        # Chuẩn hóa điểm theo độ khả dụng (avail) để không bị thiên vị nước chỉ xuất hiện ít determinization
-        scored = []
-        for mv, n_vis in agg_visits.items():
-            w_sum = agg_wins[mv]
-            n_av = max(1, agg_avail[mv])
-            avg_visits = n_vis / n_av
-            win_rate = w_sum / max(1, n_vis)
-            scored.append((mv, w_sum, n_vis, n_av, avg_visits, win_rate))
+        children = list(root.children.values())
+        if not children:
+            chosen = self.rng.choice(legal_non_ambig)
+            self.last_stats = []
+            return divmod(chosen, n)
 
         if self.final_move == "win_rate":
-            best_item = max(scored, key=lambda item: (item[5], item[4], item[2]))
+            best = max(children, key=lambda c: (c.wins / c.visits, c.visits))
         else:
-            best_item = max(scored, key=lambda item: (item[4], item[5], item[2]))
-
-        best_move = best_item[0]
+            best = max(children, key=lambda c: (c.visits, c.wins))
 
         if self.variation < 1.0 and initial_state.move_count < self.variation_plies:
-            best_metric = best_item[5] if self.final_move == "win_rate" else best_item[4]
-            pool = [
-                item[0]
-                for item in scored
-                if (item[5] if self.final_move == "win_rate" else item[4]) >= self.variation * best_metric
-            ]
+            if self.final_move == "win_rate":
+                best_metric = best.wins / best.visits
+                pool = [c for c in children if (c.wins / c.visits) >= self.variation * best_metric]
+            else:
+                pool = [c for c in children if c.visits >= self.variation * best.visits]
             if pool:
-                best_move = self.rng.choice(pool)
+                best = self.rng.choice(pool)
 
-        n = initial_state.size
-        self.last_stats = sorted(
-            [
-                {
-                    "move": divmod(mv, n),
-                    "W": round(w_sum, 3),
-                    "N": n_vis,
-                    "avail": n_av,
-                    "avg_N": round(avg_v, 2),
-                    "W/N": round(wr, 3),
-                }
-                for mv, w_sum, n_vis, n_av, avg_v, wr in scored
-            ],
-            key=lambda r: (-r["avg_N"], -r["W/N"]),
-        )
-        return divmod(best_move, n)
+        self.last_stats = self.root_stats()
+        return divmod(best.move, n)
+
+    def root_stats(self):
+        if self.root is None:
+            return []
+        n = self._board_size
+        rows = [
+            {
+                "move": divmod(c.move, n),
+                "W": c.wins,
+                "N": c.visits,
+                "W/N": c.wins / c.visits if c.visits else 0.0,
+                "avail": c.avail,
+            }
+            for c in self.root.children.values()
+        ]
+        return sorted(rows, key=lambda r: (-r["N"], -r["W/N"]))

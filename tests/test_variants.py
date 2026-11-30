@@ -4,6 +4,8 @@ import unittest
 from games.tictactoe import TicTacToeGame, BLOCKED
 from core.mcts import MCTS
 from core.minimax import MinimaxAlphaBeta
+from core.rollout import ROLLOUTS
+from core.so_ismcts import SOISMCTS
 from variants.modes import Match, MODES, random_blocked_cells
 
 
@@ -126,6 +128,86 @@ class MatchTest(unittest.TestCase):
         for mv in [(5, 2), (0, 0), (5, 3), (0, 1), (5, 4), (0, 2), (5, 5), (0, 3), (5, 6)]:
             m.apply(m.game.current_player, mv)
         self.assertEqual(m.winning_line(), [(5, 2), (5, 3), (5, 4), (5, 5), (5, 6)])
+
+    def test_blocked_excludes_16_center_cells(self):
+        rng = random.Random(7)
+        for _ in range(30):
+            s = random_blocked_cells(10, 10, rng)
+            self.assertEqual(len(s), 10)
+            for r in range(3, 7):
+                for c in range(3, 7):
+                    self.assertNotIn(r * 10 + c, s)
+
+    def test_hidden_hides_n_recent_plies_both_sides_up_to_10(self):
+        m = Match("hidden", 10, rng=random.Random(0))
+        self.assertEqual(m.param, 10)
+        moves = [(r, c) for r in range(2) for c in range(6)]   # 12 nước (6 X, 6 O)
+        for mv in moves:
+            m.apply(m.game.current_player, mv)
+        vx = m.view(1, include_known=False)
+        self.assertEqual(vx.move_count, 2)                     # chỉ còn thấy 2 nước đầu tiên
+        self.assertEqual(len(m.hidden_cells(1)), 10)
+
+    def test_view_include_known_toggle(self):
+        m = Match("memory", 2, rng=random.Random(0))
+        for mv in [(5, 5), (5, 6), (6, 5), (6, 6)]:
+            m.apply(m.game.current_player, mv)
+        p = m.game.current_player
+        self.assertEqual(m.apply(p, (5, 5)), "lost")
+        v_raw = m.view(p, include_known=False)
+        v_known = m.view(p, include_known=True)
+        self.assertEqual(v_raw.cells[55], 0)
+        self.assertEqual(v_known.cells[55], BLOCKED)
+
+    def test_imin_empty_view_opens_16_center_cells(self):
+        m = Match("hidden", 5, rng=random.Random(0))
+        m.apply(1, (5, 5))
+        v = m.view(-1, include_known=False)
+        self.assertEqual(v.move_count, 0)
+        expected = {r * 10 + c for r in range(3, 7) for c in range(3, 7)}
+        self.assertEqual(set(v.legal_cells()), expected)
+        # Môi trường basic vẫn giữ 1 ô trung tâm ở nước đầu
+        m_basic = Match("basic", rng=random.Random(0))
+        self.assertEqual(len(m_basic.view(1).legal_cells()), 1)
+
+
+class SOISMCTSTest(unittest.TestCase):
+    def test_determinization_runs_and_never_picks_known_occupied(self):
+        m = Match("memory", 2, rng=random.Random(0))
+        for mv in [(5, 5), (5, 6), (6, 5), (6, 6)]:
+            m.apply(m.game.current_player, mv)
+        p = m.game.current_player
+        self.assertEqual(m.apply(p, (5, 5)), "lost")
+        # Cho đối thủ đi 1 nước hợp lệ để quay lại lượt p
+        m.apply(m.game.current_player, (4, 4))
+
+        for include_known in (False, True):
+            obs = m.view(p, include_known=include_known)
+            bot = SOISMCTS(c_param=0.5, rollout="adv_heuristic", seed=42)
+            det = bot._build_determinization(obs, unknown_occupied=tuple(m.known[p]))
+            self.assertIn(det.cells[55], (1, -1))
+            mv = bot.search(obs, iterations=60, unknown_occupied=tuple(m.known[p]))
+            self.assertIsNotNone(mv)
+            self.assertNotEqual(mv, (5, 5))
+            self.assertEqual(bot.root.visits, 60)
+            self.assertTrue(bot.root_stats())
+
+    def test_determinization_color_balance_for_o_turn(self):
+        g = TicTacToeGame(10, 5)
+        g.current_player = -1  # lượt O, trên bàn có 0 quân thấy được, 1 ô ambiguous -> phải là X (1)
+        bot = SOISMCTS(seed=1)
+        det = bot._build_determinization(g, unknown_occupied=(55,))
+        self.assertEqual(det.cells[55], 1)
+        self.assertEqual(det.current_player, -1)
+
+    def test_adv_random_rollout_works_with_mcts_and_soismcts(self):
+        g = TicTacToeGame(10, 5).make_move((5, 5))
+        reward = ROLLOUTS["adv_random"](g, seed=123)
+        self.assertIn(reward, (0.0, 0.5, 1.0))
+        m1 = MCTS(rollout="adv_random", seed=1)
+        m2 = SOISMCTS(rollout="adv_random", seed=1)
+        self.assertIsNotNone(m1.search(g, iterations=25))
+        self.assertIsNotNone(m2.search(g, iterations=25))
 
 
 if __name__ == "__main__":

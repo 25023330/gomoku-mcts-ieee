@@ -77,15 +77,22 @@ class Match:
         seen = {idx for idx, _ in self.visible_history(player)}
         return {idx for idx, _ in self.history if idx not in seen}
 
-    def view(self, player):
+    def view(self, player, include_known=True):
         # Ván cờ như `player` biết. Với basic và blocked thì chính là ván thật
+        # include_known=False: AI hành động thuần trên observation (không được môi trường nhớ hộ ô va chạm)
         if self.mode in ("basic", "blocked"):
             return self.game
         real = self.game
         visible = self.visible_history(player)
         seen = {idx for idx, _ in visible}
-        extra = {idx for idx in self.known[player] if idx not in seen}   # biết có quân, không biết màu
-        v = TicTacToeGame(real.size, real.win_chain, real.radius, blocked=real.blocked | extra)
+        extra = {idx for idx in self.known[player] if idx not in seen} if include_known else set()
+        v = TicTacToeGame(
+            real.size,
+            real.win_chain,
+            real.radius,
+            blocked=real.blocked | extra,
+            open_center_span=2,
+        )
         for idx, color in visible:
             v.current_player = color
             v.place(idx)

@@ -49,12 +49,13 @@ def _tables(n, k, radius, blocked=frozenset()):
 
 
 class TicTacToeGame:
-    def __init__(self, size=10, win_chain=5, radius=2, blocked=()):
+    def __init__(self, size=10, win_chain=5, radius=2, blocked=(), open_center_span=0):
         if win_chain > size:
             raise ValueError("win_chain không được lớn hơn size")
         self.size = size
         self.win_chain = win_chain
         self.radius = radius          # None = không cắt tỉa (mọi ô trống đều là nước hợp lệ)
+        self.open_center_span = open_center_span  # >0: khi bàn trống, mở rộng nước đầu ra vùng (2*span)² quanh tâm
         self.blocked = frozenset(blocked)   # các ô bị cấm: không ai được đánh vào (chỉ số r*size + c)
         if any(not (0 <= b < size * size) for b in self.blocked):
             raise ValueError("Ô cấm nằm ngoài bàn cờ")
@@ -98,6 +99,18 @@ class TicTacToeGame:
         if self._neigh is None:
             return [i for i, v in enumerate(self.cells) if v == 0]
         if self.move_count == 0:
+            if self.open_center_span > 0:
+                mid = self.size // 2
+                lo = max(0, mid - self.open_center_span)
+                hi = min(self.size, mid + self.open_center_span)
+                center_cells = [
+                    r * self.size + c
+                    for r in range(lo, hi)
+                    for c in range(lo, hi)
+                    if self.cells[r * self.size + c] == 0
+                ]
+                if center_cells:
+                    return center_cells
             return [self._center_cell()] # nước đầu: ô giữa bàn (hoặc ô trống gần giữa nhất nếu ô giữa bị cấm)
         if self.cand:
             return list(self.cand)

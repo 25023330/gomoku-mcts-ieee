@@ -15,6 +15,29 @@ def random_rollout(state, rng=random, seed=None):
         g.place(rng.choice(g.legal_cells()))
     return _as_reward(g.check_winner())
 
+def adv_random_rollout(state, rng=random, seed=None):
+    if seed is not None:
+        rng = random.Random(seed)
+    elif isinstance(rng, int):
+        rng = random.Random(rng)
+    g = state.copy()
+    n = g.size
+    cells = g.cells
+    border = _init_border(g)
+    has_border = bool(border)
+    while g.check_winner() is None:
+        if has_border:
+            candidates = [idx for idx in border if cells[idx] == 0]
+            if not candidates:
+                candidates = g.legal_cells()
+        else:
+            candidates = g.legal_cells()
+        move = candidates[int(rng.random() * len(candidates))]
+        g.place(move)
+        _expand_border(border, move, n)
+        has_border = True
+    return _as_reward(g.check_winner())
+
 def heuristic_rollout(state, rng=random, sample=3, max_plies=None, eval_scale=2000.0):
     g = state.copy()
     k1 = g.win_chain - 1
@@ -166,6 +189,7 @@ def _expand_border(border, idx, n):
 
 ROLLOUTS = {
     "random": random_rollout,
+    "adv_random": adv_random_rollout,
     "heuristic": heuristic_rollout,
     "adv_heuristic": adv_heuristic_rollout,
     "eval": eval_rollout,

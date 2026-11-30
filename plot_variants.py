@@ -1,6 +1,7 @@
 import argparse
 import csv
 import math
+from collections import defaultdict
 from pathlib import Path
 
 import matplotlib
@@ -15,18 +16,67 @@ import pandas as pd
 PANEL_COLUMNS = ["mode", "param", "c", "minimax_depth"]
 
 AGENT_LABELS = {
+    "mcts_pure": "MCTS pure (no heur)",
     "mcts_random": "MCTS random",
+    "mcts_random_noheur": "MCTS rand (no tactics)",
+    "mcts_adv_random": "MCTS AdvRandom",
     "mcts_heuristic": "MCTS heuristic",
+    "mcts_heuristic_noheur": "MCTS heur (no tactics)",
+    "mcts_adv_heuristic": "MCTS AdvHeur",
+    "mcts_adv_heuristic_noheur": "MCTS AdvHeur (no tactics)",
     "mcts_eval": "MCTS eval",
+    "mcts_eval_noheur": "MCTS eval (no tactics)",
+    "so_ismcts": "SO-ISMCTS",
+    "so_ismcts_random": "SO-ISMCTS random",
+    "so_ismcts_adv_random": "SO-ISMCTS AdvRand",
+    "so_ismcts_heuristic": "SO-ISMCTS heur",
+    "so_ismcts_adv_heuristic": "SO-ISMCTS AdvHeur",
+    "so_ismcts_eval": "SO-ISMCTS eval",
+    "uct_std": "UCT standard",
+    "uct_no_log": "UCT no log",
+    "uct_no_sqrt": "UCT no sqrt",
+    "uct_gen": "UCT exp (n^q)",
+    "uct_anneal": "UCT annealed c",
     "minimax": "Alpha-beta",
 }
 
 AGENT_COLORS = {
+    "mcts_pure": "#64748b",
     "mcts_random": "#2563eb",
+    "mcts_random_noheur": "#60a5fa",
+    "mcts_adv_random": "#1d4ed8",
     "mcts_heuristic": "#ea580c",
+    "mcts_heuristic_noheur": "#fb923c",
+    "mcts_adv_heuristic": "#f97316",
+    "mcts_adv_heuristic_noheur": "#fdba74",
     "mcts_eval": "#16a34a",
+    "mcts_eval_noheur": "#4ade80",
+    "so_ismcts": "#0d9488",
+    "so_ismcts_random": "#0891b2",
+    "so_ismcts_adv_random": "#0284c7",
+    "so_ismcts_heuristic": "#0f766e",
+    "so_ismcts_adv_heuristic": "#14b8a6",
+    "so_ismcts_eval": "#059669",
+    "uct_std": "#2563eb",
+    "uct_no_log": "#dc2626",
+    "uct_no_sqrt": "#d97706",
+    "uct_gen": "#7c3aed",
+    "uct_anneal": "#16a34a",
     "minimax": "#9333ea",
 }
+
+FALLBACK_PALETTE = [
+    "#2563eb", "#ea580c", "#16a34a", "#9333ea",
+    "#0d9488", "#dc2626", "#ca8a04", "#db2777",
+]
+
+
+def agent_label(name):
+    return AGENT_LABELS.get(name, name)
+
+
+def agent_color(name, idx=0):
+    return AGENT_COLORS.get(name, FALLBACK_PALETTE[idx % len(FALLBACK_PALETTE)])
 
 
 def require_columns(frame, columns, filename):
@@ -129,43 +179,67 @@ def line_chart(
     fig, axes = make_axes(len(groups))
 
     for ax, (key, part) in zip(axes, groups):
-        for agent in AGENT_LABELS:
-            series = part.loc[part["agent"].eq(agent)]
-            if series.empty:
-                continue
+        agents_present = list(dict.fromkeys(part["agent"].tolist()))
+        iters_unique = sorted(part["iterations"].unique())
 
-            series = series.sort_values("iterations")
-
-            ax.plot(
-                series["iterations"],
-                series[value],
-                marker="o",
-                linewidth=1.8,
-                label=AGENT_LABELS[agent],
-                color=AGENT_COLORS[agent],
+        if len(iters_unique) == 1:
+            positions = list(range(len(agents_present)))
+            vals = [
+                float(part.loc[part["agent"].eq(a), value].iloc[0])
+                for a in agents_present
+            ]
+            colors = [agent_color(a, i) for i, a in enumerate(agents_present)]
+            bars = ax.bar(positions, vals, color=colors, width=0.6)
+            for bar, v in zip(bars, vals):
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    v,
+                    f"{v:.1f}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8,
+                )
+            ax.set_xticks(positions)
+            ax.set_xticklabels(
+                [agent_label(a) for a in agents_present],
+                rotation=25,
+                ha="right",
+                fontsize=8,
             )
+            ax.set_xlabel(f"Algorithm (iterations={int(iters_unique[0])})")
+        else:
+            for idx, agent in enumerate(agents_present):
+                series = part.loc[part["agent"].eq(agent)].sort_values("iterations")
+                if series.empty:
+                    continue
+                ax.plot(
+                    series["iterations"],
+                    series[value],
+                    marker="o",
+                    linewidth=1.8,
+                    label=agent_label(agent),
+                    color=agent_color(agent, idx),
+                )
+            ax.set_xlabel("MCTS iterations requested")
+            ax.set_xticks(iters_unique)
+            ax.legend(fontsize=8)
 
         ax.set_title(panel_title(key), fontsize=10)
-        ax.set_xlabel("MCTS iterations requested")
         ax.set_ylabel(ylabel)
-        ax.set_xticks(sorted(part["iterations"].unique()))
         ax.set_ylim(bottom=0)
 
         if percentage:
-            ax.set_ylim(0, 100)
+            ax.set_ylim(0, 105)
         elif lost_percentage:
-            # Trường hợp blocked có tất cả giá trị bằng 0:
-            # giữ trục tung dễ đọc thay vì tự co về khoảng rất nhỏ.
             upper = max(5.0, float(part[value].max()) * 1.15)
             ax.set_ylim(0, min(100.0, upper))
 
         ax.grid(alpha=0.25)
-        ax.legend(fontsize=8)
 
     save_figure(fig, output, filename, title)
 
 
-def outcome_chart(data, output):
+def outcome_chart(data, output, filename="chart_outcomes_vs_minimax", title="Win / draw / loss against Alpha-beta"):
     groups = list(data.groupby(PANEL_COLUMNS, sort=False))
     if not groups:
         return
@@ -198,7 +272,7 @@ def outcome_chart(data, output):
             ]
 
         labels = [
-            f"{row.agent.removeprefix('mcts_')}\n"
+            f"{agent_label(row.agent)}\n"
             f"I={int(row.iterations)}, n={int(row.games)}"
             for row in part.itertuples()
         ]
@@ -206,7 +280,7 @@ def outcome_chart(data, output):
         ax.set_xticks(positions)
         ax.set_xticklabels(
             labels,
-            rotation=40,
+            rotation=35,
             ha="right",
             fontsize=8,
         )
@@ -215,11 +289,264 @@ def outcome_chart(data, output):
         ax.set_title(panel_title(key), fontsize=10)
         ax.legend(fontsize=8)
 
-    save_figure(
-        fig,
-        output,
-        "chart_outcomes_vs_minimax",
-        "Win / draw / loss against Alpha-beta",
+    save_figure(fig, output, filename, title)
+
+
+def compute_elo_ratings(match_rows, base_rating=1500.0, k_factor=16.0, epochs=200):
+    """Tính Elo hậu kỳ chuẩn (order-invariant iterative logistic Elo) chỉ dựa trên W/D/L."""
+    agents = sorted(set(match_rows["agent_x"]).union(set(match_rows["agent_o"])))
+    if len(agents) < 2:
+        return {a: base_rating for a in agents}
+
+    pair_stats = defaultdict(lambda: [0.0, 0])  # (a, b) -> [score_a, games]
+    for row in match_rows.itertuples():
+        ax_name, ao_name, w = row.agent_x, row.agent_o, int(row.winner)
+        sx = 1.0 if w == 1 else (0.5 if w == 0 else 0.0)
+        so = 1.0 - sx
+        pair_stats[(ax_name, ao_name)][0] += sx
+        pair_stats[(ax_name, ao_name)][1] += 1
+        pair_stats[(ao_name, ax_name)][0] += so
+        pair_stats[(ao_name, ax_name)][1] += 1
+
+    ratings = {a: base_rating for a in agents}
+    for _ in range(epochs):
+        deltas = {a: 0.0 for a in agents}
+        max_delta = 0.0
+        for a in agents:
+            total_games = 0
+            actual = 0.0
+            expected = 0.0
+            for b in agents:
+                if a == b:
+                    continue
+                s_ab, n_ab = pair_stats[(a, b)]
+                if n_ab == 0:
+                    continue
+                total_games += n_ab
+                actual += s_ab
+                exp_one = 1.0 / (1.0 + 10.0 ** ((ratings[b] - ratings[a]) / 400.0))
+                expected += n_ab * exp_one
+            if total_games > 0:
+                step = (k_factor / max(1.0, math.sqrt(total_games))) * (actual - expected)
+                deltas[a] = step
+                max_delta = max(max_delta, abs(step))
+        for a in agents:
+            ratings[a] = max(800.0, min(2200.0, ratings[a] + deltas[a]))
+        mean_r = sum(ratings.values()) / len(ratings)
+        for a in agents:
+            ratings[a] += base_rating - mean_r
+        if max_delta < 1e-4:
+            break
+
+    return {a: round(r, 2) for a, r in ratings.items()}
+
+
+def build_elo_summary(matches):
+    rows = []
+    for key, part in matches.groupby(PANEL_COLUMNS + ["iterations"], sort=False):
+        mode, param, c, depth, iters = key
+        # Bảng Elo toàn bộ thuật toán trong cấu hình
+        all_elo = compute_elo_ratings(part)
+        # Bảng Elo riêng cho Round-robin họ MCTS (loại trừ minimax baseline nếu có >= 2 AI khác)
+        non_mm = part.loc[part["agent_x"].ne("minimax") & part["agent_o"].ne("minimax")]
+        rr_elo = compute_elo_ratings(non_mm) if not non_mm.empty else {}
+
+        for agent, rating in sorted(all_elo.items(), key=lambda kv: -kv[1]):
+            rows.append({
+                "mode": mode,
+                "param": param,
+                "c": c,
+                "minimax_depth": depth,
+                "iterations": iters,
+                "agent": agent,
+                "elo_all": rating,
+                "elo_round_robin": rr_elo.get(agent),
+            })
+    return pd.DataFrame(rows)
+
+
+def elo_chart(elo_df, output):
+    if elo_df.empty:
+        return
+    col = "elo_round_robin" if elo_df["elo_round_robin"].notna().any() else "elo_all"
+    data = elo_df.dropna(subset=[col])
+    groups = list(data.groupby(PANEL_COLUMNS + ["iterations"], sort=False))
+    if not groups:
+        return
+
+    fig, axes = make_axes(len(groups))
+    for ax, (key, part) in zip(axes, groups):
+        mode, param, c, depth, iters = key
+        part = part.sort_values(col, ascending=False)
+        positions = list(range(len(part)))
+        vals = part[col].tolist()
+        agents = part["agent"].tolist()
+        colors = [agent_color(a, i) for i, a in enumerate(agents)]
+        bars = ax.bar(positions, vals, color=colors, width=0.6)
+        ax.axhline(1500.0, color="#64748b", linestyle="--", linewidth=1.0, alpha=0.7)
+        for bar, v in zip(bars, vals):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                v + 4,
+                f"{v:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
+        ax.set_xticks(positions)
+        ax.set_xticklabels(
+            [agent_label(a) for a in agents],
+            rotation=25,
+            ha="right",
+            fontsize=8,
+        )
+        ax.set_ylabel("Elo Rating")
+        ymin = max(700.0, min(vals) - 60.0)
+        ymax = min(2300.0, max(vals) + 60.0)
+        ax.set_ylim(ymin, ymax)
+        ax.set_title(f"{panel_title((mode, param, c, depth))} | I={int(iters)}", fontsize=9)
+        ax.grid(axis="y", alpha=0.25)
+
+    save_figure(fig, output, "chart_elo_ratings", "Post-hoc Elo Rating (Round-robin)")
+
+
+def build_info_handling_summary(moves):
+    """Tính 4 chỉ số Information Handling theo Mục 8 Thiết kế thí nghiệm."""
+    if moves.empty:
+        return pd.DataFrame()
+
+    per_match_rows = []
+    group_cols = PANEL_COLUMNS + ["iterations", "match_id", "player", "agent"]
+    for key, part in moves.sort_values("turn").groupby(group_cols, sort=False):
+        mode, param, c, depth, iters, match_id, player, agent = key
+        total_decisions = len(part)
+        seen_invalid = set()
+        invalid_count = 0
+        repeated_invalid = 0
+        streak = 0
+        recovery_times = []
+        unrecovered = 0
+
+        for row in part.itertuples():
+            if row.event == "lost":
+                invalid_count += 1
+                pos = (int(row.row), int(row.col))
+                if pos in seen_invalid:
+                    repeated_invalid += 1
+                else:
+                    seen_invalid.add(pos)
+                streak += 1
+            else:
+                if streak > 0:
+                    recovery_times.append(streak)
+                    streak = 0
+        if streak > 0:
+            unrecovered += 1
+
+        per_match_rows.append({
+            "mode": mode,
+            "param": param,
+            "c": c,
+            "minimax_depth": depth,
+            "iterations": iters,
+            "match_id": match_id,
+            "agent": agent,
+            "decisions": total_decisions,
+            "invalid_moves": invalid_count,
+            "invalid_move_rate": invalid_count / total_decisions if total_decisions else 0.0,
+            "unique_invalid_positions": len(seen_invalid),
+            "repeated_invalid_attempts": repeated_invalid,
+            "recovery_episodes": len(recovery_times),
+            "recovery_sum": sum(recovery_times),
+            "unrecovered_episodes": unrecovered,
+        })
+
+    df = pd.DataFrame(per_match_rows)
+    agg = df.groupby(
+        PANEL_COLUMNS + ["iterations", "agent"],
+        as_index=False,
+        sort=False,
+    ).agg(
+        games=("match_id", "size"),
+        total_decisions=("decisions", "sum"),
+        total_invalid=("invalid_moves", "sum"),
+        mean_unique_invalid=("unique_invalid_positions", "mean"),
+        total_unique_invalid=("unique_invalid_positions", "sum"),
+        mean_repeated_invalid=("repeated_invalid_attempts", "mean"),
+        total_repeated_invalid=("repeated_invalid_attempts", "sum"),
+        recovery_episodes=("recovery_episodes", "sum"),
+        recovery_sum=("recovery_sum", "sum"),
+        unrecovered_episodes=("unrecovered_episodes", "sum"),
+    )
+    agg["invalid_move_rate_pct"] = 100.0 * agg["total_invalid"] / agg["total_decisions"].clip(lower=1)
+    agg["mean_recovery_time"] = agg.apply(
+        lambda r: (r["recovery_sum"] / r["recovery_episodes"]) if r["recovery_episodes"] > 0 else 0.0,
+        axis=1,
+    )
+    return agg
+
+
+def build_root_summary(path, matches):
+    """Tổng hợp thống kê nút gốc (Root Visits, Root Win Rate, Top-1 Visit Share) trên toàn bộ ván."""
+    if not path.is_file():
+        return pd.DataFrame()
+
+    lookup = matches.set_index("match_id")
+    decision_stats = defaultdict(lambda: {"total_n": 0.0, "children": 0, "sel_n": 0.0, "sel_wr": 0.0, "has_sel": False})
+
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        required = {"match_id", "turn", "agent", "W", "N", "mean_reward", "selected"}
+        if required - set(reader.fieldnames or []):
+            return pd.DataFrame()
+        for row in reader:
+            match_id = int(row["match_id"])
+            if match_id not in lookup.index:
+                continue
+            key = (match_id, int(row["turn"]), row["agent"])
+            st = decision_stats[key]
+            n_val = float(row["N"])
+            st["total_n"] += n_val
+            st["children"] += 1
+            if int(row["selected"]):
+                st["sel_n"] = n_val
+                st["sel_wr"] = float(row["mean_reward"])
+                st["has_sel"] = True
+
+    if not decision_stats:
+        return pd.DataFrame()
+
+    rows = []
+    for (match_id, turn, agent), st in decision_stats.items():
+        meta = lookup.loc[match_id]
+        total_n = st["total_n"]
+        rows.append({
+            "mode": meta["mode"],
+            "param": meta["param"],
+            "c": meta["c"],
+            "minimax_depth": meta["minimax_depth"],
+            "iterations": meta["iterations"],
+            "agent": agent,
+            "root_visits": total_n,
+            "root_children": st["children"],
+            "selected_visits": st["sel_n"],
+            "selected_win_rate": st["sel_wr"] if st["has_sel"] else float("nan"),
+            "top1_visit_share": (st["sel_n"] / total_n) if total_n > 0 else float("nan"),
+        })
+
+    df = pd.DataFrame(rows)
+    return df.groupby(
+        PANEL_COLUMNS + ["iterations", "agent"],
+        as_index=False,
+        sort=False,
+    ).agg(
+        decisions=("root_visits", "size"),
+        mean_root_visits=("root_visits", "mean"),
+        mean_root_children=("root_children", "mean"),
+        mean_selected_visits=("selected_visits", "mean"),
+        mean_root_win_rate=("selected_win_rate", "mean"),
+        mean_top1_visit_share=("top1_visit_share", "mean"),
+        std_top1_visit_share=("top1_visit_share", "std"),
     )
 
 
@@ -231,9 +558,7 @@ def root_charts(path, matches, output):
     lookup = matches.set_index("match_id")
     samples = {}
 
-    # Chọn một quyết định có nút con của MCTS random
-    # cho mỗi cấu hình luật. Đây là biểu đồ minh họa,
-    # không phải số liệu trung bình toàn bộ trận.
+    # Chọn một quyết định minh họa có nhiều nút con nhất trong vài dòng đầu của mỗi cấu hình luật.
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
 
@@ -249,9 +574,6 @@ def root_charts(path, matches, output):
             )
 
         for row in reader:
-            if row["agent"] != "mcts_random":
-                continue
-
             match_id = int(row["match_id"])
             if match_id not in lookup.index:
                 continue
@@ -260,7 +582,7 @@ def root_charts(path, matches, output):
             key = tuple(
                 metadata[column] for column in PANEL_COLUMNS
             )
-            decision = (match_id, int(row["turn"]))
+            decision = (match_id, int(row["turn"]), row["agent"])
 
             if key not in samples:
                 samples[key] = {
@@ -320,10 +642,10 @@ def root_charts(path, matches, output):
             ax.set_xlabel("Candidate move (row, col)")
             ax.set_ylabel(ylabel)
 
-            match_id, turn = sample["decision"]
+            match_id, turn, ag = sample["decision"]
             ax.set_title(
                 f"{panel_title(key)}\n"
-                f"MCTS random: match {match_id}, turn {turn}",
+                f"{agent_label(ag)}: match {match_id}, turn {turn}",
                 fontsize=9,
             )
 
@@ -344,7 +666,7 @@ def validate_and_join(matches, raw_moves):
     require_columns(
         raw_moves,
         [
-            "match_id", "turn", "player", "agent", "event",
+            "match_id", "turn", "player", "agent", "row", "col", "event",
             "time_ms", "tree_depth", "nodes_created",
             "nodes_visited",
         ],
@@ -392,7 +714,8 @@ def validate_and_join(matches, raw_moves):
         "match_id", "iterations", "agent_x", "agent_o"
     ]
 
-    moves = raw_moves.merge(
+    raw_moves_clean = raw_moves.drop(columns=["iterations"], errors="ignore")
+    moves = raw_moves_clean.merge(
         valid[metadata],
         on="match_id",
         how="inner",
@@ -448,6 +771,17 @@ def validate_and_join(matches, raw_moves):
     return valid, moves
 
 
+def _add_rate_ci(summary):
+    summary["win_pct"] = 100.0 * summary["wins"] / summary["games"]
+    summary["draw_pct"] = 100.0 * summary["draws"] / summary["games"]
+    summary["loss_pct"] = 100.0 * summary["losses"] / summary["games"]
+    summary["score_pct"] = 100.0 * (summary["wins"] + 0.5 * summary["draws"]) / summary["games"]
+    p_win = summary["wins"] / summary["games"]
+    summary["win_ci95_pct"] = 196.0 * (p_win * (1.0 - p_win) / summary["games"]).pow(0.5)
+    summary["score_ci95_pct"] = 196.0 * summary["score_std"].fillna(0.0) / summary["games"].pow(0.5)
+    return summary
+
+
 def build_matchup_summary(matches):
     perspectives = []
 
@@ -461,6 +795,7 @@ def build_matchup_summary(matches):
         frame["win"] = frame["winner"].eq(player).astype(int)
         frame["draw"] = frame["winner"].eq(0).astype(int)
         frame["loss"] = frame["winner"].eq(-player).astype(int)
+        frame["score"] = frame["win"] + 0.5 * frame["draw"]
         perspectives.append(frame)
 
     players = pd.concat(perspectives, ignore_index=True)
@@ -474,24 +809,20 @@ def build_matchup_summary(matches):
         wins=("win", "sum"),
         draws=("draw", "sum"),
         losses=("loss", "sum"),
+        score_std=("score", "std"),
     )
-
-    summary["win_pct"] = (
-        100 * summary["wins"] / summary["games"]
+    overall = players.groupby(
+        PANEL_COLUMNS + ["iterations", "agent"],
+        as_index=False,
+        sort=False,
+    ).agg(
+        games=("match_id", "size"),
+        wins=("win", "sum"),
+        draws=("draw", "sum"),
+        losses=("loss", "sum"),
+        score_std=("score", "std"),
     )
-    summary["draw_pct"] = (
-        100 * summary["draws"] / summary["games"]
-    )
-    summary["loss_pct"] = (
-        100 * summary["losses"] / summary["games"]
-    )
-    summary["score_pct"] = (
-        100
-        * (summary["wins"] + 0.5 * summary["draws"])
-        / summary["games"]
-    )
-
-    return summary
+    return _add_rate_ci(summary), _add_rate_ci(overall)
 
 
 def build_search_summary(moves):
@@ -504,14 +835,19 @@ def build_search_summary(moves):
         sort=False,
     ).agg(
         time_ms=("time_ms", "mean"),
+        time_ms_std=("time_ms", "std"),
         tree_depth=("tree_depth", "mean"),
+        tree_depth_std=("tree_depth", "std"),
         nodes_created=("nodes_created", "mean"),
+        nodes_created_std=("nodes_created", "std"),
         nodes_visited=("nodes_visited", "mean"),
+        nodes_visited_std=("nodes_visited", "std"),
         lost_rate=("lost", "mean"),
         search_calls=("turn", "size"),
     )
 
-    summary["lost_pct"] = 100 * summary["lost_rate"]
+    summary["time_ms_ci95"] = 1.96 * summary["time_ms_std"].fillna(0.0) / summary["search_calls"].pow(0.5)
+    summary["lost_pct"] = 100.0 * summary["lost_rate"]
     return summary
 
 
@@ -565,61 +901,86 @@ def main():
         encoding="utf-8-sig",
     )
 
-    matchups = build_matchup_summary(valid)
+    matchups, overall = build_matchup_summary(valid)
     costs = build_search_summary(moves)
+    elo_df = build_elo_summary(valid)
+    info_df = build_info_handling_summary(moves)
+    root_agg = build_root_summary(folder / "root_stats.csv", valid)
 
-    matchups.to_csv(
-        output / "plot_matchup_summary.csv",
-        index=False,
-        encoding="utf-8-sig",
-    )
-    costs.to_csv(
-        output / "plot_search_metrics.csv",
-        index=False,
-        encoding="utf-8-sig",
-    )
+    matchups.to_csv(output / "plot_matchup_summary.csv", index=False, encoding="utf-8-sig")
+    overall.to_csv(output / "plot_overall_summary.csv", index=False, encoding="utf-8-sig")
+    costs.to_csv(output / "plot_search_metrics.csv", index=False, encoding="utf-8-sig")
+    elo_df.to_csv(output / "plot_elo_ratings.csv", index=False, encoding="utf-8-sig")
+    info_df.to_csv(output / "plot_info_handling.csv", index=False, encoding="utf-8-sig")
+    if not root_agg.empty:
+        root_agg.to_csv(output / "plot_root_summary.csv", index=False, encoding="utf-8-sig")
 
-    # So sánh chất lượng chơi với cùng đối thủ Alpha-beta.
+    if "peak_ram_mb" in valid.columns and valid["peak_ram_mb"].notna().any():
+        ram_df = valid.groupby(PANEL_COLUMNS + ["iterations"], as_index=False, sort=False).agg(
+            mean_peak_ram_mb=("peak_ram_mb", "mean"),
+            max_peak_ram_mb=("peak_ram_mb", "max"),
+        )
+        ram_df.to_csv(output / "plot_ram_summary.csv", index=False, encoding="utf-8-sig")
+
+    # 1. Biểu đồ tổng hợp chung (hoạt động cho cả Phase 1 UCT Ablation, ImIn và Full-info)
+    line_chart(
+        overall,
+        "score_pct",
+        output,
+        "chart_overall_score_rate",
+        "Overall score rate (win=1, draw=0.5)",
+        "Score (%)",
+        percentage=True,
+    )
+    outcome_chart(
+        overall,
+        output,
+        filename="chart_overall_outcomes",
+        title="Overall win / draw / loss breakdown",
+    )
+    elo_chart(elo_df, output)
+
+    # 2. So sánh chất lượng chơi với cùng đối thủ Alpha-beta (nếu có minimax)
     reference = matchups.loc[
         matchups["opponent"].eq("minimax")
     ].copy()
 
-    line_chart(
-        reference,
-        "win_pct",
-        output,
-        "chart_win_rate_vs_minimax",
-        "Win rate against Alpha-beta",
-        "Win rate (%)",
-        percentage=True,
-    )
+    if not reference.empty:
+        line_chart(
+            reference,
+            "win_pct",
+            output,
+            "chart_win_rate_vs_minimax",
+            "Win rate against Alpha-beta",
+            "Win rate (%)",
+            percentage=True,
+        )
 
-    line_chart(
-        reference,
-        "score_pct",
-        output,
-        "chart_score_rate_vs_minimax",
-        "Score against Alpha-beta: win=1, draw=0.5",
-        "Score (%)",
-        percentage=True,
-    )
+        line_chart(
+            reference,
+            "score_pct",
+            output,
+            "chart_score_rate_vs_minimax",
+            "Score against Alpha-beta: win=1, draw=0.5",
+            "Score (%)",
+            percentage=True,
+        )
 
-    outcome_chart(reference, output)
+        outcome_chart(reference, output)
 
-    # Chi phí được tính trên tất cả lượt tìm kiếm
-    # thuộc các trận hoàn thành trong lịch đấu vòng tròn.
+    # 3. Chi phí tìm kiếm & Information Handling
     specifications = (
         (
             "time_ms",
             "chart_time_per_move",
-            "Mean search time across round-robin games",
+            "Mean search time across games",
             "Time per search (ms)",
         ),
         (
             "lost_pct",
             "chart_lost_turn_rate",
-            "Lost turns across round-robin games",
-            "Lost turns / search calls (%)",
+            "Invalid move rate (lost turns / decisions)",
+            "Invalid move rate (%)",
         ),
         (
             "tree_depth",
@@ -630,7 +991,7 @@ def main():
         (
             "nodes_created",
             "chart_mcts_nodes_created",
-            "MCTS: mean tree nodes created per search",
+            "MCTS family: mean tree nodes created per search",
             "Nodes created",
         ),
         (
@@ -652,12 +1013,42 @@ def main():
             lost_percentage=(value == "lost_pct"),
         )
 
+    # 4. Biểu đồ Information Handling chi tiết khi có chế độ ImIn
+    imin_info = info_df.loc[info_df["mode"].isin(["memory", "hidden"])].copy()
+    if not imin_info.empty:
+        line_chart(
+            imin_info,
+            "mean_repeated_invalid",
+            output,
+            "chart_repeated_invalid_attempts",
+            "Mean repeated invalid attempts per game",
+            "Repeated invalid attempts",
+        )
+        line_chart(
+            imin_info,
+            "mean_recovery_time",
+            output,
+            "chart_recovery_time",
+            "Mean recovery time after invalid feedback",
+            "Decisions to recover",
+        )
+
+    if not root_agg.empty:
+        line_chart(
+            root_agg,
+            "mean_top1_visit_share",
+            output,
+            "chart_root_visit_concentration",
+            "Root top-1 visit concentration (selected N / total N)",
+            "Top-1 visit share",
+        )
+
     root_charts(folder / "root_stats.csv", valid, output)
 
     print(f"\nHoàn tất! Biểu đồ nằm tại:\n{output}")
     print("Mỗi biểu đồ có bản PNG 300 dpi và PDF.")
-    print("plot_matchup_summary.csv: kết quả theo từng đối thủ.")
-    print("plot_search_metrics.csv: số liệu chi phí tìm kiếm.")
+    print("CSV tổng hợp: plot_matchup_summary.csv, plot_overall_summary.csv, "
+          "plot_elo_ratings.csv, plot_search_metrics.csv, plot_info_handling.csv, plot_root_summary.csv")
     print("Các trận error/turn_limit được loại khỏi phép tính.")
 
 
