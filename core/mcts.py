@@ -11,7 +11,7 @@ class MCTS:
                  tactics = True, final_move = 'visits', variation = 1.0 , variation_plies = 10 , q = 0.5 ,  seed = None, **rollout_kw):
         self.c_param = c_param
         self.rollout_type = rollout
-        self.uct_formula = uct_formula
+        #self.uct_formula = uct_formula
         self.mode = mode
         self.rollout_name = rollout
         self._rollout = ROLLOUTS[rollout]
@@ -30,23 +30,23 @@ class MCTS:
         self.max_depth = 0
         self.elapsed = 0.0
 
-    def calculate_uct(self, node, parent_visits):
-        if node.visits == 0:
-            return float('inf')  # Ưu tiên khám phá nút chưa thăm
-        exploitation = node.wins / node.visits
-        # Biến thể
-        if self.uct_formula == 'standard':
-            exploration = self.c_param * math.sqrt(math.log(parent_visits) / node.visits)
-        elif self.uct_formula == 'no_sqrt':
-            # Biến thể bỏ căn bậc 2
-            exploration = self.c_param * (math.log(parent_visits) / node.visits)
-        elif self.uct_formula == 'no_ln':
-            # Biến thể bỏ logarit
-            exploration = self.c_param * math.sqrt(parent_visits / node.visits)
-        else:
-            exploration = self.c_param * math.sqrt(math.log(parent_visits) / node.visits)
+    # def calculate_uct(self, node, parent_visits):
+    #     if node.visits == 0:
+    #         return float('inf')  # Ưu tiên khám phá nút chưa thăm
+    #     exploitation = node.wins / node.visits
+    #     # Biến thể
+    #     if self.uct_formula == 'standard':
+    #         exploration = self.c_param * math.sqrt(math.log(parent_visits) / node.visits)
+    #     elif self.uct_formula == 'no_sqrt':
+    #         # Biến thể bỏ căn bậc 2
+    #         exploration = self.c_param * (math.log(parent_visits) / node.visits)
+    #     elif self.uct_formula == 'no_ln':
+    #         # Biến thể bỏ logarit
+    #         exploration = self.c_param * math.sqrt(parent_visits / node.visits)
+    #     else:
+    #         exploration = self.c_param * math.sqrt(math.log(parent_visits) / node.visits)
             
-        return exploitation + exploration
+    #     return exploitation + exploration
 
     def compute_uct(self, node):
         if node.visits == 0:
@@ -94,9 +94,9 @@ class MCTS:
         root.untried = self._ordered_moves(initial_state)
         if not root.untried:
             return None
-        if len(root.untried) == 1: # chỉ có 1 nước (hoặc nước bắt buộc)
-            self.elapsed = time.perf_counter() - t0
-            return divmod(root.untried[0], initial_state.size)
+        # if len(root.untried) == 1: # chỉ có 1 nước (hoặc nước bắt buộc)
+        #     self.elapsed = time.perf_counter() - t0
+        #     return divmod(root.untried[0], initial_state.size)
 
         for i in range(iterations):
             self.c_cur = self.c_param * (1 - 0.5 * i / max(1, iterations))

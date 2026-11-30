@@ -100,7 +100,7 @@ AI tính ở luồng riêng nên cửa sổ không bị treo khi MCTS chạy nhi
 | `basic` | Luật gốc, thông tin đầy đủ | không có |
 | `blocked` | Mỗi ván có N ô bị cấm ngẫu nhiên, không ai được đánh vào. Cả hai AI đều biết ô cấm. Vùng 3×3 quanh tâm luôn trống để nước mở đầu không bị cản | số ô cấm 1–16 (**6**) |
 | `memory` | AI chỉ nhớ N nước gần nhất (cả hai bên). Quân cũ vẫn nằm trên bàn nhưng AI không còn thấy. Đi vào ô đó thì bị báo "ô đã bị chiếm" và **mất lượt**, từ đó AI biết ô ấy có quân | số nước nhớ 2–20 (**8**) |
-| `hidden` | AI không thấy N nước gần nhất của đối thủ, đi trúng ô đó cũng mất lượt | số nước ẩn 1–6 (**1**) |
+| `hidden` | AI không thấy N nước gần nhất, đi trúng ô đó cũng mất lượt | số nước ẩn 1–6 (**1**) |
 
 Vì sao mặc định 6 ô cấm: trên bàn 10×10 có 192 cửa sổ 5 ô, mỗi ô cấm làm hỏng trung bình khoảng 8 cửa sổ. 6 ô cấm
 còn khoảng 144 cửa sổ (mất khoảng 25%) nên ván đủ khác basic mà vẫn chơi bình thường. 8 ô mất khoảng 32%, 12 ô mất khoảng 44%.

@@ -32,8 +32,14 @@ MODE_PARAMS = {
     "gen": dict(c_param=0.5, q=0.4),
 }
 
-STRATEGIES = ["minimax", "mcts_random", "mcts_heuristic", "mcts_eval"]
-AI_NAMES = {"minimax": "Minimax", "mcts_random": "MCTS-Rand", "mcts_heuristic": "MCTS-Heur", "mcts_eval": "MCTS-Eval"}
+STRATEGIES = ["minimax", "mcts_random", "mcts_heuristic", "mcts_adv_heuristic", "mcts_eval"]
+AI_NAMES = {
+    "minimax": "Minimax",
+    "mcts_random": "MCTS-Rand",
+    "mcts_heuristic": "MCTS-Heur",
+    "mcts_adv_heuristic": "MCTS-AdvHeur",
+    "mcts_eval": "MCTS-Eval",
+}
 
 OPENING_PLIES = 0                 # số nước khai cuộc ngẫu nhiên mỗi ván (0 = tắt) - giữ cho tương thích bản cũ
 MINIMAX_RANDOM_FIRST = True       # nước đầu tiên của Minimax chọn ngẫu nhiên
@@ -130,7 +136,9 @@ class App:
         self._text_cache = {}
 
         # trạng thái chung
-        self.scene = "home"                 # home | uct | game
+        self.scene = "home"                 # home | uct | setup | game
+        self.human_side = None              # 1 = X, -1 = O, None = AI vs AI
+        self.setup_bot = "mcts_adv_heuristic"
         self.mode = "basic"
         self.params = {m: default_param(m) for m in MODE_ORDER}
         self.kind = {1: "mcts_random", -1: "mcts_heuristic"}
@@ -170,7 +178,11 @@ class App:
         self.playing = False
         self.next_time = 0.0
         self.counted = False
-        self.status = "Bấm [SPACE] hoặc nút Bắt đầu để chạy ván đấu"
+        if self.human_side is not None:
+            side_txt = "X" if self.human_side == 1 else "O"
+            self.status = f"Bạn cầm quân {side_txt}. Bấm ô trên bàn cờ hoặc [SPACE] để bắt đầu"
+        else:
+            self.status = "Bấm [SPACE] hoặc nút Bắt đầu để chạy ván đấu"
         self.status_tone = "info"
 
     def ai_label(self, p):
@@ -191,7 +203,7 @@ class App:
                 self.update(now)
             self.screen = pygame.display.get_surface()
             self.screen.fill(C_BG)
-            {"home": self.draw_home, "uct": self.draw_uct, "game": self.draw_game}[self.scene]()
+            {"home": self.draw_home, "uct": self.draw_uct, "setup": self.draw_setup, "game": self.draw_game}[self.scene]()
             pygame.display.flip()
             self.clock.tick(60)
         pygame.quit()
@@ -213,6 +225,15 @@ class App:
                     self.choose_uct(UCT_VARIANTS[key - pygame.K_1][0])
                 elif key == pygame.K_ESCAPE:
                     self.scene = "home"
+            elif self.scene == "setup":
+                if key == pygame.K_1:
+                    self.start_human_match(1)
+                elif key == pygame.K_2:
+                    self.start_human_match(-1)
+                elif key == pygame.K_3:
+                    self.start_ai_vs_ai_match()
+                elif key == pygame.K_ESCAPE:
+                    self.scene = "uct"
             else:
                 self.game_key(key)
 
@@ -244,6 +265,19 @@ class App:
     def choose_uct(self, uct):
         for p in (1, -1):
             self.current_uct[p] = uct if p in MENU_APPLY_TO else "std"
+        self.scene = "setup"
+
+    def start_human_match(self, human_p):
+        self.human_side = human_p
+        ai_p = -human_p
+        self.kind[ai_p] = self.setup_bot
+        self.tally = {1: 0, -1: 0, 0: 0}
+        self.new_match()
+        self.playing = True
+        self.scene = "game"
+
+    def start_ai_vs_ai_match(self):
+        self.human_side = None
         self.tally = {1: 0, -1: 0, 0: 0}
         self.new_match()
         self.scene = "game"
@@ -279,9 +313,33 @@ class App:
                     self.set_status(f"Lỗi khi AI tính nước đi: {w.error}", "bad")
                 else:
                     self.apply_move(w.player, w.result, w.dt)
+
         m = self.match
-        if (self.playing and self.worker is None and not m.game.is_terminal() and now >= self.next_time):
+        if m.game.is_terminal():
+            return
+
+        if self.click is not None and self.human_side == m.game.current_player and self.worker is None:
+            self.handle_board_click()
+            return
+
+        # Nếu là lượt người chơi thì chờ người click (trừ khi người dùng muốn AI đánh hộ thì bấm SPACE)
+        if self.human_side == m.game.current_player:
+            return
+
+        if (self.playing and self.worker is None and now >= self.next_time):
             self.start_turn(now)
+
+    def handle_board_click(self):
+        W, H = self.screen.get_size()
+        panel_w = max(300, min(380, int(W * 0.31)))
+        area = pygame.Rect(16, 60, W - panel_w - 48, H - 60 - 16)
+        x0, y0, cell = self.board_geometry(area)
+        mx, my = self.click
+        c = (mx - x0) // cell
+        r = (my - y0) // cell
+        if 0 <= r < BOARD_SIZE and 0 <= c < BOARD_SIZE:
+            p = self.match.game.current_player
+            self.apply_move(p, (r, c), 0.0)
 
     def start_turn(self, now):
         m = self.match
@@ -580,6 +638,46 @@ class App:
         if g.is_terminal():
             self.draw_result_banner(board_rect)
 
+    def draw_setup(self):
+        W, H = self.screen.get_size()
+        color = MODE_COLORS[self.mode]
+        if self.button(pygame.Rect(24, 22, 130, 36), "←  Quay lại"):
+            self.scene = "uct"
+        self.text("Chọn phe X / O và Bot đối thủ", self.f_h1, C_TEXT, (W // 2, 46), "center")
+        uct_active = self.current_uct[1]
+        self.chip(f"{MODES[self.mode].title}  ·  UCT: {uct_active}", (W // 2, 86), color, "midtop")
+
+        box_w = min(760, W - 64)
+        x = (W - box_w) // 2
+
+        # Chọn bot đánh cùng
+        bot_row = pygame.Rect(x, 140, box_w, 48)
+        d = self.stepper(bot_row, "Bot đánh cùng", AI_NAMES[self.setup_bot], value_w=170, accent=C_ACCENT)
+        if d:
+            idx = STRATEGIES.index(self.setup_bot)
+            self.setup_bot = STRATEGIES[(idx + d) % len(STRATEGIES)]
+
+        # 3 lựa chọn: Cầm X, Cầm O, hoặc AI vs AI
+        btn_h = 84
+        gap = 14
+        options = [
+            ("1. Đánh quân X (Đi trước)", f"Bạn là X · Bot ({AI_NAMES[self.setup_bot]}) là O", C_X, lambda: self.start_human_match(1)),
+            ("2. Đánh quân O (Đi sau)", f"Bot ({AI_NAMES[self.setup_bot]}) là X · Bạn là O", C_O, lambda: self.start_human_match(-1)),
+            ("3. Chế độ AI vs AI", "Cả hai bên do AI tự điều khiển", C_ACCENT, self.start_ai_vs_ai_match),
+        ]
+        for i, (title, desc, accent, action) in enumerate(options):
+            rect = pygame.Rect(x, 212 + i * (btn_h + gap), box_w, btn_h)
+            hov = self.hovered(rect)
+            pygame.draw.rect(self.screen, C_HOVER if hov else C_SURFACE2, rect, border_radius=12)
+            pygame.draw.rect(self.screen, accent if hov else C_BORDER, rect, width=2, border_radius=12)
+            self.text(title, self.f_h2, C_TEXT, (rect.x + 24, rect.y + 24), "midleft")
+            self.text(desc, self.f_small, C_MUTED, (rect.x + 24, rect.y + 56), "midleft")
+            if self.clicked(rect):
+                action()
+
+        self.text("Bấm chọn 1 / 2 / 3 hoặc click nút   ·   [ESC] quay lại chọn UCT",
+                  self.f_tiny, C_MUTED, (W // 2, H - 24), "center")
+
     def draw_blocked_tile(self, t):
         pygame.draw.rect(self.screen, C_BLOCK, t, border_radius=max(3, t.w // 10))
         step = max(6, t.w // 5)
@@ -642,7 +740,8 @@ class App:
             self.draw_stone(side, p)
             self.text(f"Quân {'X' if p == 1 else 'O'}" + ("  ·  đang đi" if active else ""), self.f_small_b,
                       C_X if p == 1 else C_O, (card.x + 68, card.y + card_h // 2 - 21))
-            self.text(self.ai_label(p), self.f_small, C_TEXT, (card.x + 68, card.y + card_h // 2 + 3))
+            who = "Người chơi" if self.human_side == p else self.ai_label(p)
+            self.text(who, self.f_small, C_TEXT, (card.x + 68, card.y + card_h // 2 + 3))
             self.text(f"{self.tally[p]}", self.f_h1, C_TEXT, (card.right - 16, card.y + 8), "topright")
             sub = "thắng"
             if self.mode in ("memory", "hidden"):
@@ -682,9 +781,9 @@ class App:
         if self.button(pygame.Rect(x, y, half, btn_h - 6), "Đổi công thức UCT"):
             self.playing = False
             self.scene = "uct"
-        if self.button(pygame.Rect(x + half + 8, y, half, btn_h - 6), "Trang chủ"):
+        if self.button(pygame.Rect(x + half + 8, y, half, btn_h - 6), "Đổi X/O & Bot"):
             self.playing = False
-            self.scene = "home"
+            self.scene = "setup"
         y += btn_h + 4
 
         # thiết lập
