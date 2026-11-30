@@ -62,8 +62,11 @@ def heuristic_rollout(state, rng=random, sample=3, max_plies=None, eval_scale=20
 def adv_heuristic_rollout(state, rng=random, sample=3, max_plies=None, eval_scale=2000.0):
     g = state.copy()
     k1 = g.win_chain - 1
+    n = g.size
     cells = g.cells
     threats = {1: set(g.winning_cells(1)), -1: set(g.winning_cells(-1))}
+    border = _init_border(g)
+    has_border = bool(border)
 
     plies = 0
     while g.check_winner() is None:
@@ -73,49 +76,52 @@ def adv_heuristic_rollout(state, rng=random, sample=3, max_plies=None, eval_scal
         p = g.current_player
         move = None
 
-        border = _border_cells(g)
-
-        def in_border(idx):
-            return True if border is None else (idx in border)
-
-        # 1. Thắng ngay (ưu tiên trong vùng biên + 1 ô)
+        # 1. Thắng ngay (ưu tiên ô trong biên + 1 ô)
+        fallback = None
         for cell in threats[p]:
-            if cells[cell] == 0 and in_border(cell):
-                move = cell
-                break
-        if move is None:
-            for cell in threats[p]:
-                if cells[cell] == 0:
+            if cells[cell] == 0:
+                if not has_border or cell in border:
                     move = cell
                     break
+                if fallback is None:
+                    fallback = cell
+        if move is None and fallback is not None:
+            move = fallback
 
-        # 2. Chặn nước thắng ngay của đối thủ (ưu tiên trong vùng biên + 1 ô)
+        # 2. Chặn thắng ngay của đối thủ (ưu tiên ô trong biên + 1 ô)
         if move is None:
-            for cell in threats[-p]:
-                if cells[cell] == 0 and in_border(cell):
-                    move = cell
-                    break
-        if move is None:
+            fallback = None
             for cell in threats[-p]:
                 if cells[cell] == 0:
-                    move = cell
-                    break
+                    if not has_border or cell in border:
+                        move = cell
+                        break
+                    if fallback is None:
+                        fallback = cell
+            if move is None and fallback is not None:
+                move = fallback
 
-        # 3. Chọn nước theo điểm heuristic trong tập hợp ô trống thuộc vùng biên + 1 ô
+        # 3. Chọn nước theo điểm heuristic trong vùng biên + 1 ô
         if move is None:
-            all_legal = g.legal_cells()
-            candidates = [idx for idx in all_legal if in_border(idx)]
-            if not candidates:
-                candidates = all_legal
+            if has_border:
+                candidates = [idx for idx in border if cells[idx] == 0]
+                if not candidates:
+                    candidates = g.legal_cells()
+            else:
+                candidates = g.legal_cells()
+
             best, best_s = None, -1
-            for _ in range(min(sample, len(candidates))):
-                c = candidates[int(rng.random() * len(candidates))]
+            m_len = len(candidates)
+            for _ in range(min(sample, m_len)):
+                c = candidates[int(rng.random() * m_len)]
                 s = g.cell_score(c, p)
                 if s > best_s:
                     best, best_s = c, s
             move = best if best is not None else candidates[0]
 
         g.place(move)
+        _expand_border(border, move, n)
+        has_border = True
 
         mine, theirs = (g.cx, g.co) if p == 1 else (g.co, g.cx)
         for w in g._win_of[move]:
@@ -131,7 +137,7 @@ def eval_rollout(state, rng=random, eval_scale=3000.0):
     x = max(-50.0, min(50.0, state.score / eval_scale))
     return 1.0 / (1.0 + math.exp(-x))
 
-def _border_cells(g):
+def _init_border(g):
     n = g.size
     cells = g.cells
     border = set()
@@ -141,12 +147,22 @@ def _border_cells(g):
             r, c = divmod(idx, n)
             for dr in (-1, 0, 1):
                 for dc in (-1, 0, 1):
-                    if dr == 0 and dc == 0:
-                        continue
-                    nr, nc = r + dr, c + dc
-                    if 0 <= nr < n and 0 <= nc < n:
-                        border.add(nr * n + nc)
-    return border if border else None
+                    if dr or dc:
+                        nr, nc = r + dr, c + dc
+                        if 0 <= nr < n and 0 <= nc < n:
+                            border.add(nr * n + nc)
+    return border
+
+
+def _expand_border(border, idx, n):
+    border.add(idx)
+    r, c = divmod(idx, n)
+    for dr in (-1, 0, 1):
+        for dc in (-1, 0, 1):
+            if dr or dc:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < n and 0 <= nc < n:
+                    border.add(nr * n + nc)
 
 ROLLOUTS = {
     "random": random_rollout,

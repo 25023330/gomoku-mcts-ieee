@@ -165,10 +165,28 @@ class App:
     def get_bot(self, kind_key, uct):
         if kind_key == "minimax":
             return self.bots["minimax"]
-        if (kind_key, uct) not in self.mcts_cache:
-            self.mcts_cache[(kind_key, uct)] = MCTS(mode=uct, rollout=kind_key.replace("mcts_", ""),
-                                                    variation=0.8, **MODE_PARAMS[uct])
-        return self.mcts_cache[(kind_key, uct)]
+
+        rollout_name = kind_key.replace("mcts_", "")
+        use_so = (getattr(self, "search_engine", "mcts") == "so_ismcts")
+        cache_key = ("so_ismcts" if use_so else "mcts", kind_key, uct)
+
+        if cache_key not in self.mcts_cache:
+            if use_so:
+                self.mcts_cache[cache_key] = SOISMCTS(
+                    mode=uct,
+                    rollout=rollout_name,
+                    variation=0.8,
+                    determinizations=4,
+                    **MODE_PARAMS[uct],
+                )
+            else:
+                self.mcts_cache[cache_key] = MCTS(
+                    mode=uct,
+                    rollout=rollout_name,
+                    variation=0.8,
+                    **MODE_PARAMS[uct],
+                )
+        return self.mcts_cache[cache_key]
 
     def new_match(self):
         """Ván mới: ô cấm (nếu có) được random lại mỗi lần gọi."""
@@ -372,11 +390,12 @@ class App:
             self.apply_move(p, random_first_move(view), 0.0)      # nước ngẫu nhiên, không cần luồng
             return
         bot = self.get_bot(kind, self.current_uct[p])
-        iters = ITER_STEPS[self.iter_idx]
-        known = tuple(m.known[p])
-        if kind == "so_ismcts":
+        if isinstance(bot, SOISMCTS):
+            iters = ITER_STEPS[self.iter_idx]
+            known = tuple(m.known[p])
             fn = lambda: bot.search(view, iterations=iters, unknown_occupied=known)
         elif kind.startswith("mcts"):
+            iters = ITER_STEPS[self.iter_idx]
             fn = lambda: bot.search(view, iterations=iters)
         else:
             fn = lambda: bot.search(view)
@@ -497,11 +516,7 @@ class App:
 
     def choose_engine(self, engine):
         self.search_engine = engine
-        if engine == "so_ismcts":
-            # Khi chọn SO-ISMCTS, đặt mặc định bot AI dùng so_ismcts để vào ván chạy đúng luồng
-            self.setup_bot = "so_ismcts"
-            self.kind = {1: "so_ismcts", -1: "so_ismcts"}
-        else:
+        if engine != "so_ismcts":
             if self.setup_bot == "so_ismcts":
                 self.setup_bot = "mcts_adv_heuristic"
             for p in (1, -1):
