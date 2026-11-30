@@ -358,9 +358,15 @@ def run_match_record(config, args):
                     view,
                     iterations=config["iterations"],
                     unknown_occupied=tuple(match.known[player]),
+                    hidden_count=len(match.hidden_cells(player)),
+                    ply=match.game.move_count,
                 )
             elif is_mcts:
-                move = bot.search(view, iterations=config["iterations"])
+                move = bot.search(
+                    view,
+                    iterations=config["iterations"],
+                    ply=match.game.move_count,
+                )
             else:
                 move = bot.search(view)
 

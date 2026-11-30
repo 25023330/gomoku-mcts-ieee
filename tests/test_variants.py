@@ -209,6 +209,107 @@ class SOISMCTSTest(unittest.TestCase):
         self.assertIsNotNone(m1.search(g, iterations=25))
         self.assertIsNotNone(m2.search(g, iterations=25))
 
+    def test_single_ambiguous_samples_both_colors_on_multi_stone_board(self):
+        g = TicTacToeGame(10, 5).make_move((5, 5)).make_move((5, 6))
+        bot = SOISMCTS(seed=42)
+        colors = {bot._build_determinization(g, unknown_occupied=(44,)).cells[44] for _ in range(40)}
+        self.assertEqual(colors, {1, -1})
+
+    def test_unlocated_hidden_stones_are_sampled_even_without_collisions(self):
+        m = Match("hidden", 5, rng=random.Random(0))
+        for mv in [(5, 5), (5, 6), (4, 5), (6, 6), (4, 4)]:
+            m.apply(m.game.current_player, mv)
+        p = m.game.current_player
+        obs = m.view(p, include_known=False)
+        self.assertEqual(obs.move_count, 0)
+        self.assertEqual(len(m.hidden_cells(p)), 5)
+
+        bot = SOISMCTS(rollout="adv_heuristic", seed=7)
+        boards = set()
+        for _ in range(25):
+            det = bot._build_determinization(obs, unknown_occupied=(), hidden_count=5)
+            self.assertFalse(det.is_terminal())
+            self.assertEqual(det.move_count, 5)
+            boards.add(tuple(det.cells))
+        self.assertGreater(len(boards), 10)
+
+        mv = bot.search(obs, iterations=60, unknown_occupied=(), hidden_count=5, ply=m.game.move_count)
+        self.assertIsNotNone(mv)
+        self.assertEqual(bot.root.visits, 60)
+
+    def test_terminal_conflict_ambiguous_falls_back_to_blocked(self):
+        g = TicTacToeGame(10, 5)
+        for pos in [(5, 0), (5, 1), (5, 3), (5, 4)]:
+            g.current_player = 1
+            g.place(pos[0] * 10 + pos[1])
+        for pos in [(3, 2), (4, 2), (6, 2), (7, 2)]:
+            g.current_player = -1
+            g.place(pos[0] * 10 + pos[1])
+        g.current_player = 1
+        bot = SOISMCTS(seed=1)
+        det = bot._build_determinization(g, unknown_occupied=(52,))
+        self.assertFalse(det.is_terminal())
+        self.assertEqual(det.cells[52], BLOCKED)
+        mv = bot.search(g, iterations=40, unknown_occupied=(52,))
+        self.assertIsNotNone(mv)
+        self.assertNotEqual(mv, (5, 2))
+
+    def test_variation_respects_real_ply_in_memory_mode(self):
+        m = Match("memory", 5, rng=random.Random(0))
+        coords = [(r, c) for r in range(2, 8) for c in range(2, 8)][:14]
+        for mv in coords:
+            if not m.game.is_terminal():
+                m.apply(m.game.current_player, mv)
+        p = m.game.current_player
+        obs = m.view(p, include_known=False)
+        self.assertLess(obs.move_count, 10)
+        self.assertGreaterEqual(m.game.move_count, 10)
+
+        bot = SOISMCTS(variation=0.5, variation_plies=10, seed=1)
+        mv = bot.search(obs, iterations=40, unknown_occupied=(), hidden_count=len(m.hidden_cells(p)), ply=m.game.move_count)
+        top_move = bot.root_stats()[0]["move"]
+        self.assertEqual(mv, top_move)
+
+    def test_phase1_elo_chart_title_vs_minimax(self):
+        try:
+            import pandas as pd
+            import plot_variants as pv
+        except ModuleNotFoundError:
+            self.skipTest("pandas/matplotlib chưa cài trong môi trường test hiện tại")
+
+        import tempfile
+        from pathlib import Path
+
+        matches_p1 = pd.DataFrame([
+            {"mode": "basic", "param": 0, "c": 0.5, "minimax_depth": 2, "iterations": 100,
+             "agent_x": "uct_std", "agent_o": "minimax", "winner": 1},
+            {"mode": "basic", "param": 0, "c": 0.5, "minimax_depth": 2, "iterations": 100,
+             "agent_x": "minimax", "agent_o": "uct_no_log", "winner": -1},
+        ])
+        elo_p1 = pv.build_elo_summary(matches_p1)
+        with tempfile.TemporaryDirectory() as tmp:
+            mode = pv.detect_match_mode(Path(tmp), matches_p1)
+            self.assertEqual(mode, "vs_minimax")
+            self.assertEqual(
+                pv.elo_chart_title(elo_p1, match_mode=mode),
+                "Post-hoc Elo Rating (cùng đấu với Minimax)",
+            )
+
+        matches_rr = pd.DataFrame([
+            {"mode": "basic", "param": 0, "c": 0.5, "minimax_depth": 2, "iterations": 100,
+             "agent_x": "mcts_adv_heuristic", "agent_o": "mcts_eval", "winner": 1},
+            {"mode": "basic", "param": 0, "c": 0.5, "minimax_depth": 2, "iterations": 100,
+             "agent_x": "mcts_eval", "agent_o": "mcts_adv_heuristic", "winner": -1},
+        ])
+        elo_rr = pv.build_elo_summary(matches_rr)
+        with tempfile.TemporaryDirectory() as tmp:
+            mode_rr = pv.detect_match_mode(Path(tmp), matches_rr)
+            self.assertEqual(mode_rr, "round_robin")
+            self.assertEqual(
+                pv.elo_chart_title(elo_rr, match_mode=mode_rr),
+                "Post-hoc Elo Rating (Round-robin)",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

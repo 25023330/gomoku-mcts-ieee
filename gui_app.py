@@ -153,7 +153,7 @@ class App:
         self.speed_idx = 2
         self.bots = {
             "minimax": MinimaxAlphaBeta(max_depth=2),
-            "so_ismcts": SOISMCTS(rollout="adv_heuristic", determinizations=8),
+            "so_ismcts": SOISMCTS(rollout="adv_heuristic"),
         }
         self.mcts_cache = {}
         self.tally = {1: 0, -1: 0, 0: 0}
@@ -176,7 +176,6 @@ class App:
                     mode=uct,
                     rollout=rollout_name,
                     variation=0.8,
-                    determinizations=4,
                     **MODE_PARAMS[uct],
                 )
             else:
@@ -386,17 +385,20 @@ class App:
         p = m.game.current_player
         view = m.view(p)
         kind = self.kind[p]
-        if view.move_count == 0 or (kind == "minimax" and MINIMAX_RANDOM_FIRST and self.moves_made[p] == 0):
+        if m.game.move_count == 0 or (kind == "minimax" and MINIMAX_RANDOM_FIRST and self.moves_made[p] == 0):
             self.apply_move(p, random_first_move(view), 0.0)      # nước ngẫu nhiên, không cần luồng
             return
         bot = self.get_bot(kind, self.current_uct[p])
         if isinstance(bot, SOISMCTS):
             iters = ITER_STEPS[self.iter_idx]
             known = tuple(m.known[p])
-            fn = lambda: bot.search(view, iterations=iters, unknown_occupied=known)
+            hidden_cnt = len(m.hidden_cells(p))
+            ply = m.game.move_count
+            fn = lambda: bot.search(view, iterations=iters, unknown_occupied=known, hidden_count=hidden_cnt, ply=ply)
         elif kind.startswith("mcts"):
             iters = ITER_STEPS[self.iter_idx]
-            fn = lambda: bot.search(view, iterations=iters)
+            ply = m.game.move_count
+            fn = lambda: bot.search(view, iterations=iters, ply=ply)
         else:
             fn = lambda: bot.search(view)
         self.worker = Worker(fn, p, self.gen)

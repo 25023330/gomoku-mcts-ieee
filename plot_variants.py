@@ -1,5 +1,6 @@
 import argparse
 import csv
+import json
 import math
 from collections import defaultdict
 from pathlib import Path
@@ -365,10 +366,38 @@ def build_elo_summary(matches):
     return pd.DataFrame(rows)
 
 
-def elo_chart(elo_df, output):
+def detect_match_mode(folder, matches):
+    """Phát hiện chế độ ghép cặp ('vs_minimax' hay 'round_robin') từ config.json hoặc dữ liệu trận."""
+    cfg_path = Path(folder) / "config.json"
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            mode = cfg.get("match_mode")
+            if mode in ("vs_minimax", "round_robin"):
+                return mode
+            if cfg.get("experiment") in ("uct_ablation", "rollout_heuristic_ablation"):
+                return "vs_minimax"
+        except (OSError, ValueError):
+            pass
+    if not matches.empty:
+        non_mm = matches.loc[matches["agent_x"].ne("minimax") & matches["agent_o"].ne("minimax")]
+        if non_mm.empty and (matches["agent_x"].eq("minimax") | matches["agent_o"].eq("minimax")).any():
+            return "vs_minimax"
+    return "round_robin"
+
+
+def elo_chart_title(elo_df, match_mode=None):
+    is_vs_minimax = (match_mode == "vs_minimax") or not elo_df["elo_round_robin"].notna().any()
+    if is_vs_minimax:
+        return "Post-hoc Elo Rating (cùng đấu với Minimax)"
+    return "Post-hoc Elo Rating (Round-robin)"
+
+
+def elo_chart(elo_df, output, match_mode=None):
     if elo_df.empty:
         return
-    col = "elo_round_robin" if elo_df["elo_round_robin"].notna().any() else "elo_all"
+    use_rr = (match_mode != "vs_minimax") and elo_df["elo_round_robin"].notna().any()
+    col = "elo_round_robin" if use_rr else "elo_all"
     data = elo_df.dropna(subset=[col])
     groups = list(data.groupby(PANEL_COLUMNS + ["iterations"], sort=False))
     if not groups:
@@ -407,7 +436,7 @@ def elo_chart(elo_df, output):
         ax.set_title(f"{panel_title((mode, param, c, depth))} | I={int(iters)}", fontsize=9)
         ax.grid(axis="y", alpha=0.25)
 
-    save_figure(fig, output, "chart_elo_ratings", "Post-hoc Elo Rating (Round-robin)")
+    save_figure(fig, output, "chart_elo_ratings", elo_chart_title(elo_df, match_mode=match_mode))
 
 
 def build_info_handling_summary(moves):
@@ -923,6 +952,7 @@ def main():
         ram_df.to_csv(output / "plot_ram_summary.csv", index=False, encoding="utf-8-sig")
 
     # 1. Biểu đồ tổng hợp chung (hoạt động cho cả Phase 1 UCT Ablation, ImIn và Full-info)
+    match_mode = detect_match_mode(folder, valid)
     line_chart(
         overall,
         "score_pct",
@@ -938,7 +968,7 @@ def main():
         filename="chart_overall_outcomes",
         title="Overall win / draw / loss breakdown",
     )
-    elo_chart(elo_df, output)
+    elo_chart(elo_df, output, match_mode=match_mode)
 
     # 2. So sánh chất lượng chơi với cùng đối thủ Alpha-beta (nếu có minimax)
     reference = matchups.loc[

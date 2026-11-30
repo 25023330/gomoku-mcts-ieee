@@ -84,7 +84,7 @@ class MCTS:
             cells = cells[-self.branch:]
         return cells
 
-    def search(self, initial_state, iterations=200):
+    def search(self, initial_state, iterations=200, ply=None):
         t0 = time.perf_counter()
         root = Node(initial_state)
         self.root = root
@@ -141,7 +141,8 @@ class MCTS:
             best = max(root.children, key=lambda c: (c.wins / c.visits, c.visits))
         else:
             best = max(root.children, key=lambda c: (c.visits, c.wins))
-        if self.variation < 1.0 and initial_state.move_count < self.variation_plies:
+        effective_ply = initial_state.move_count if ply is None else ply
+        if self.variation < 1.0 and effective_ply < self.variation_plies:
             # đa dạng ở đầu ván: chọn ngẫu nhiên giữa các nước gần ngang nhau
             pool = [c for c in root.children if c.visits >= self.variation * best.visits]
             best = self.rng.choice(pool)
