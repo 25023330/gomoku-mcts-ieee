@@ -81,13 +81,17 @@ def cell_label(rc):
     return f"{chr(ord('A') + c)}{r + 1}"
 
 def random_first_move(game):
-    #Nước đầu ván: ngẫu nhiên trong vùng 3x3 quanh tâm; các nước sau: ngẫu nhiên trong nước hợp lệ
+    # Nước đầu ván: ngẫu nhiên trong vùng 4x4 quanh tâm; các nước sau: ngẫu nhiên trong nước hợp lệ
     if game.move_count == 0:
         mid = game.size // 2
-        for _ in range(20):
-            rc = (mid + random.randint(-1, 1), mid + random.randint(-1, 1))
-            if game.cells[rc[0] * game.size + rc[1]] == 0:
-                return rc
+        candidates = [
+            (r, c)
+            for r in range(max(0, mid - 2), min(game.size, mid + 2))
+            for c in range(max(0, mid - 2), min(game.size, mid + 2))
+            if game.cells[r * game.size + c] == 0
+        ]
+        if candidates:
+            return random.choice(candidates)
     return random.choice(game.get_legal_actions())
 
 class Worker:
@@ -137,7 +141,8 @@ class App:
         self._text_cache = {}
 
         # trạng thái chung
-        self.scene = "home"                 # home | uct | setup | game
+        self.scene = "engine"                 # engine | home | uct | setup | game
+        self.search_engine = "mcts"
         self.human_side = None              # 1 = X, -1 = O, None = AI vs AI
         self.setup_bot = "mcts_adv_heuristic"
         self.mode = "basic"
@@ -207,7 +212,13 @@ class App:
                 self.update(now)
             self.screen = pygame.display.get_surface()
             self.screen.fill(C_BG)
-            {"home": self.draw_home, "uct": self.draw_uct, "setup": self.draw_setup, "game": self.draw_game}[self.scene]()
+            {
+                "engine": self.draw_engine,
+                "home": self.draw_home,
+                "uct": self.draw_uct,
+                "setup": self.draw_setup,
+                "game": self.draw_game,
+            }[self.scene]()
             pygame.display.flip()
             self.clock.tick(60)
         pygame.quit()
@@ -221,9 +232,16 @@ class App:
             self.click = event.pos
         elif event.type == pygame.KEYDOWN:
             key = event.key
-            if self.scene == "home":
+            if self.scene == "engine":
+                if key == pygame.K_1:
+                    self.choose_engine("mcts")
+                elif key == pygame.K_2:
+                    self.choose_engine("so_ismcts")
+            elif self.scene == "home":
                 if pygame.K_1 <= key < pygame.K_1 + len(MODE_ORDER):
                     self.choose_mode(MODE_ORDER[key - pygame.K_1])
+                elif key == pygame.K_ESCAPE:
+                    self.scene = "engine"
             elif self.scene == "uct":
                 if pygame.K_1 <= key < pygame.K_1 + len(UCT_VARIANTS):
                     self.choose_uct(UCT_VARIANTS[key - pygame.K_1][0])
@@ -477,6 +495,61 @@ class App:
         self.screen.blit(surf, surf.get_rect(center=r.center))
         return r
 
+    def choose_engine(self, engine):
+        self.search_engine = engine
+        if engine == "so_ismcts":
+            # Khi chọn SO-ISMCTS, đặt mặc định bot AI dùng so_ismcts để vào ván chạy đúng luồng
+            self.setup_bot = "so_ismcts"
+            self.kind = {1: "so_ismcts", -1: "so_ismcts"}
+        else:
+            if self.setup_bot == "so_ismcts":
+                self.setup_bot = "mcts_adv_heuristic"
+            for p in (1, -1):
+                if self.kind[p] == "so_ismcts":
+                    self.kind[p] = "mcts_adv_heuristic"
+        self.scene = "home"
+
+    def draw_engine(self):
+        W, H = self.screen.get_size()
+        self.text("Gomoku AI Arena", self.f_title, C_TEXT, (W // 2, int(H * 0.12)), "center")
+        self.text("Bước 1: Chọn bộ tìm kiếm cho AI", self.f_body, C_ACCENT, (W // 2, int(H * 0.12) + 42), "center")
+
+        cards = [
+            (
+                "mcts",
+                "1. MCTS thường (Không dùng SO-ISMCTS)",
+                "Tìm kiếm trên 1 trạng thái quan sát cố định (view) bằng cây MCTS chuẩn & các biến thể UCT.",
+                C_ACCENT,
+            ),
+            (
+                "so_ismcts",
+                "2. SO-ISMCTS (Information Set MCTS)",
+                "Lấy mẫu nhiều determinization khả dĩ từ thông tin quan sát được & ô đã biết bị chiếm (known).",
+                (45, 212, 191),
+            ),
+        ]
+
+        box_w = min(820, W - 64)
+        x = (W - box_w) // 2
+        card_h = 112
+        gap = 18
+        top = int(H * 0.28)
+
+        for i, (eng_key, title, desc, accent) in enumerate(cards):
+            rect = pygame.Rect(x, top + i * (card_h + gap), box_w, card_h)
+            hov = self.hovered(rect)
+            active = (self.search_engine == eng_key)
+            pygame.draw.rect(self.screen, C_HOVER if hov else C_SURFACE2, rect, border_radius=14)
+            pygame.draw.rect(self.screen, accent if (hov or active) else C_BORDER, rect, width=2, border_radius=14)
+            self.text(title, self.f_h1, C_TEXT, (rect.x + 24, rect.y + 26), "midleft")
+            for j, line in enumerate(self.wrap(desc, self.f_small, box_w - 48)[:2]):
+                self.text(line, self.f_small, C_MUTED, (rect.x + 24, rect.y + 62 + j * 18))
+            if self.clicked(rect):
+                self.choose_engine(eng_key)
+
+        self.text("Bấm 1 / 2 hoặc click chọn bộ tìm kiếm để tiếp tục",
+                  self.f_tiny, C_MUTED, (W // 2, H - 24), "center")
+    
     def draw_mode_icon(self, rect, mode, color):
         #Biểu tượng 3x3 nhỏ minh hoạ từng kiểu chơi
         g = 3
@@ -505,6 +578,9 @@ class App:
     # màn hình 1: chọn kiểu chơi
     def draw_home(self):
         W, H = self.screen.get_size()
+        if self.button(pygame.Rect(24, 22, 130, 36), "←  Quay lại"):
+            self.scene = "engine"
+            return
         self.text("Gomoku AI Arena", self.f_title, C_TEXT, (W // 2, int(H * 0.09)), "center")
         self.text("Chọn kiểu chơi", self.f_body, C_ACCENT, (W // 2, int(H * 0.09) + 40), "center")
         n = len(MODE_ORDER)

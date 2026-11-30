@@ -21,8 +21,8 @@ MODES = {
                        "AI quên các nước cũ. Đi vào ô đã quên: báo \"đã bị chiếm\" và mất lượt",
                        "Số nước nhớ", 2, 20, 8),
     "hidden": ModeInfo("hidden", "Ẩn N nước gần nhất",
-                       "AI không thấy N nước gần nhất của đối thủ. Đi trúng ô đó thì mất lượt",
-                       "Số nước ẩn", 1, 6, 1),
+                       "Ẩn N nước mới nhất của cả 2 bên. Đi trúng ô bị ẩn thì mất lượt",
+                       "Số nước ẩn", 1, 20, 4),
 }
 MODE_ORDER = ("basic", "blocked", "memory", "hidden")
 
@@ -33,11 +33,16 @@ def clamp_param(mode, value):
     info = MODES[mode]
     return max(info.param_min, min(info.param_max, value)) if info.param_label else 0
 
-def random_blocked_cells(size, count, rng, keep_free=1):
-    # Chọn `count` ô cấm ngẫu nhiên. Vùng (2*keep_free+1)² quanh tâm luôn để trống để nước mở đầu không bị cản
+def random_blocked_cells(size, count, rng, half_span=2):
+    # Chọn `count` ô cấm ngẫu nhiên, luôn chừa vùng 4x4 quanh tâm (mid-2 .. mid+1) để trống
     mid = size // 2
-    pool = [r * size + c for r in range(size) for c in range(size)
-            if not (abs(r - mid) <= keep_free and abs(c - mid) <= keep_free)]
+    lo, hi = mid - half_span, mid + half_span
+    pool = [
+        r * size + c
+        for r in range(size)
+        for c in range(size)
+        if not (lo <= r < hi and lo <= c < hi)
+    ]
     return frozenset(rng.sample(pool, min(count, len(pool))))
 
 class Match:
@@ -62,9 +67,7 @@ class Match:
         if self.mode == "memory":
             return h[-self.param:] if self.param > 0 else []
         if self.mode == "hidden":
-            opp = [i for i, (_, color) in enumerate(h) if color == -player]
-            hide = set(opp[-self.param:]) if self.param > 0 else set()
-            return [m for i, m in enumerate(h) if i not in hide]
+            return h[:-self.param] if self.param > 0 else h
         return h
 
     def hidden_cells(self, player):
